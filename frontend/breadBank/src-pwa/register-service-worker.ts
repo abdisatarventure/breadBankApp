@@ -28,7 +28,9 @@ register(process.env.SERVICE_WORKER_FILE, {
   },
 
   updated (/* registration */) {
-    // console.log('New content is available; please refresh.')
+    // A new build just took over (skipWaiting) — reload so the page and its
+    // lazy chunks all come from the same version.
+    window.location.reload();
   },
 
   offline () {

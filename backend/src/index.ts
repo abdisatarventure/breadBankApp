@@ -87,7 +87,18 @@ const distRoot = path.resolve(__dirname, '../../frontend/breadBank/dist');
 const spaDir = fs.existsSync(path.join(distRoot, 'pwa'))
   ? path.join(distRoot, 'pwa')
   : path.join(distRoot, 'spa');
-app.use(express.static(spaDir));
+app.use(express.static(spaDir, {
+  setHeaders(res, filePath) {
+    // index.html and the service worker must always revalidate, or a stale
+    // page keeps requesting old hashed chunks after a deploy. Hashed assets
+    // are immutable by name and can cache forever.
+    if (/\.html$|sw\.js$|manifest\.json$/.test(filePath)) {
+      res.setHeader('Cache-Control', 'no-cache');
+    } else if (/assets[\/\\]/.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    }
+  },
+}));
 // History fallback: non-API GETs return index.html so client-side routing
 // survives refreshes and deep links.
 app.use((req, res, next) => {

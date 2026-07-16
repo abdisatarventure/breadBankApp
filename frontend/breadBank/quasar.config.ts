@@ -147,6 +147,12 @@ export default defineConfig((/* ctx */) => {
     // https://v2.quasar.dev/quasar-cli-vite/developing-pwa/configuring-pwa
     pwa: {
       workboxMode: 'GenerateSW', // 'GenerateSW' or 'InjectManifest'
+      extendGenerateSWOptions (cfg) {
+        // New deploys activate immediately; paired with a reload in
+        // register-service-worker.ts so users never run a half-old app.
+        cfg.skipWaiting = true;
+        cfg.clientsClaim = true;
+      },
       // swFilename: 'sw.js',
       // manifestFilename: 'manifest.json',
       // extendManifestJson (json) {},
