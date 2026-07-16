@@ -674,6 +674,16 @@ async function syncBank() {
 // won't pull new transactions until it's reconnected — tell the user with a
 // sticky popup that offers to reconnect right away.
 function notifyDisconnected(failed: { institution: string; reason: string }[]) {
+  // INVALID_PRODUCT is a Plaid ACCOUNT problem (product access lapsed), not a
+  // bank disconnection — reconnecting can't fix it, so say what actually helps.
+  if (failed.some(f => f.reason === 'INVALID_PRODUCT')) {
+    $q.notify({
+      type: 'warning', icon: 'key_off', timeout: 0, multiLine: true,
+      message: 'Plaid product access has lapsed (INVALID_PRODUCT). Bank syncing is paused for everyone until Transactions is re-enabled for your Plaid account at dashboard.plaid.com — reconnecting banks will not help.',
+      actions: [{ label: 'Dismiss', color: 'white' }],
+    });
+    return;
+  }
   const names = [...new Set(failed.map(f => f.institution))].join(', ');
   const plural = failed.length > 1;
   $q.notify({
