@@ -355,6 +355,7 @@ import type { ApexOptions } from 'apexcharts';
 import { themeColor } from 'src/services/theme';
 import { api, type DashboardData, type Account } from 'src/services/api';
 import { auth } from 'src/services/auth';
+import { usePlaidLink } from 'src/composables/usePlaidLink';
 import TourGuide, { type TourStep } from 'src/components/TourGuide.vue';
 
 // First name for the "Welcome Back, X!" greeting.
@@ -597,54 +598,10 @@ onMounted(async () => {
 
 // ── Bank linking (Plaid) ───────────────────────────────────
 
-const connecting = ref(false);
-const syncing    = ref(false);
-const bankError  = ref('');
-
-// Plaid Link is a drop-in widget loaded from Plaid's CDN at runtime.
-declare global {
-  interface Window {
-    Plaid?: { create: (cfg: Record<string, unknown>) => { open: () => void } };
-  }
-}
-
-function loadPlaidScript(): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (window.Plaid) { resolve(); return; }
-    const s = document.createElement('script');
-    s.src = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error('Failed to load Plaid Link'));
-    document.head.appendChild(s);
-  });
-}
-
-async function connectBank() {
-  bankError.value = '';
-  connecting.value = true;
-  try {
-    await loadPlaidScript();
-    const { link_token } = await api.createPlaidLinkToken();
-    const handler = window.Plaid!.create({
-      token: link_token,
-      onSuccess: async (publicToken: string) => {
-        try {
-          await api.exchangePlaidToken(publicToken);
-          await load();
-        } catch (e) {
-          bankError.value = e instanceof Error ? e.message : 'Failed to import account';
-        } finally {
-          connecting.value = false;
-        }
-      },
-      onExit: () => { connecting.value = false; },
-    });
-    handler.open();
-  } catch (e) {
-    bankError.value = e instanceof Error ? e.message : 'Failed to start bank linking';
-    connecting.value = false;
-  }
-}
+const syncing = ref(false);
+// Shared Plaid Link flow; connect errors + loading state come from the
+// composable, and syncBank() writes to the same bankError ref.
+const { connecting, error: bankError, connect: connectBank } = usePlaidLink(load);
 
 // Pull-to-refresh: run the same bank sync + reload as the Sync button, then
 // release the spinner whether it worked or not.

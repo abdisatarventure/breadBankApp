@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import multer from 'multer';
 import { parseCSV } from '../services/csvParser';
 import { filterDuplicates } from '../services/duplicateDetector';
+import { createSystemCategoryLookup } from '../services/categoryAccess';
 import { categorizeTransactions } from '../services/aiService';
 import { getPool, sql } from '../config/db';
 import { AuthRequest } from '../middleware/auth';
@@ -68,19 +69,8 @@ router.post('/', storage.single('file'), async (req: AuthRequest, res: Response)
     const toInsert: Array<{ tx: typeof unique[0]; categoryId: number | null; merchant: string }> = [];
     const needsAI:  typeof unique = [];
 
-    // Cache for category-name → id lookups during this upload
-    const categoryIdCache = new Map<string, number | null>();
-    // Parser hints and AI results only ever use the shared system category
-    // names, so resolve against system categories (user_id IS NULL).
-    const lookupCategoryId = async (name: string): Promise<number | null> => {
-      if (categoryIdCache.has(name)) return categoryIdCache.get(name)!;
-      const row = await pool.request()
-        .input('name', sql.NVarChar(100), name)
-        .query(`SELECT id FROM categories WHERE name = @name AND user_id IS NULL`);
-      const id = (row.recordset[0] as { id: number } | undefined)?.id ?? null;
-      categoryIdCache.set(name, id);
-      return id;
-    };
+    // Memoized system-category name → id lookup for this upload.
+    const lookupCategoryId = createSystemCategoryLookup();
 
     for (const tx of unique) {
       // Parser already flagged this row (e.g. a credit-card payment or

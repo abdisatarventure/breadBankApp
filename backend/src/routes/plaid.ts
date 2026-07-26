@@ -11,6 +11,7 @@ import { categoryHint, isRsmPayroll, snapPaydayDate } from '../services/csvParse
 import { getPool, sql } from '../config/db';
 import { AuthRequest } from '../middleware/auth';
 import { encryptSecret, decryptSecret } from '../config/crypto';
+import { createSystemCategoryLookup } from '../services/categoryAccess';
 
 const router = Router();
 
@@ -540,16 +541,7 @@ async function categorize(
     .query('SELECT name FROM users WHERE id = @id');
   const ownerName = (ownerRow.recordset[0] as { name: string | null } | undefined)?.name ?? null;
 
-  const categoryIdCache = new Map<string, number | null>();
-  const lookupCategoryId = async (name: string): Promise<number | null> => {
-    if (categoryIdCache.has(name)) return categoryIdCache.get(name)!;
-    const row = await pool.request()
-      .input('name', sql.NVarChar(100), name)
-      .query(`SELECT id FROM categories WHERE name = @name AND user_id IS NULL`);
-    const id = (row.recordset[0] as { id: number } | undefined)?.id ?? null;
-    categoryIdCache.set(name, id);
-    return id;
-  };
+  const lookupCategoryId = createSystemCategoryLookup();
 
   const needsAI: PlaidTransaction[] = [];
   for (const t of txs) {

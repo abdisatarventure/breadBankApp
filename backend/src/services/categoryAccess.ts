@@ -26,3 +26,21 @@ export async function filterUsableCategoryIds(userId: number, categoryIds: numbe
   `);
   return new Set((res.recordset as { id: number }[]).map(r => r.id));
 }
+
+// A per-invocation memoized lookup of system-category name → id. Parser hints
+// and AI results only ever use the shared system category names, so this
+// resolves against system categories (user_id IS NULL). Create one per request
+// so the cache never leaks across requests. Shared by the CSV upload and Plaid
+// sync flows.
+export function createSystemCategoryLookup() {
+  const cache = new Map<string, number | null>();
+  return async (name: string): Promise<number | null> => {
+    if (cache.has(name)) return cache.get(name)!;
+    const row = await getPool().request()
+      .input('name', sql.NVarChar(100), name)
+      .query('SELECT id FROM categories WHERE name = @name AND user_id IS NULL');
+    const id = (row.recordset[0] as { id: number } | undefined)?.id ?? null;
+    cache.set(name, id);
+    return id;
+  };
+}

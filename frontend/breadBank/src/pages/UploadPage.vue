@@ -23,6 +23,13 @@
           <q-icon :name="accountIcon(account.institution, account.type)" size="22px" :style="{ color: accountColor(account.institution) }" />
           <div class="bb-account-name">{{ account.name }}</div>
           <div class="bb-account-type">{{ account.institution }}</div>
+          <div class="bb-account-sync">
+            <template v-if="account.last_transaction_date">
+              <q-icon name="schedule" size="11px" /> Last activity {{ shortDate(account.last_transaction_date) }}
+              <div class="bb-account-startfrom">Upload from {{ shortDate(nextDay(account.last_transaction_date)) }}</div>
+            </template>
+            <template v-else><q-icon name="schedule" size="11px" /> No activity yet</template>
+          </div>
         </div>
       </div>
     </div>
@@ -322,6 +329,19 @@ function fmtDate(iso: string) {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+// Format a plain 'YYYY-MM-DD' without timezone drift (parse the parts locally).
+function shortDate(ymd: string) {
+  const [y, m, d] = ymd.slice(0, 10).split('-').map(Number);
+  return new Date(y ?? 0, (m ?? 1) - 1, d ?? 1).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+// The day after a 'YYYY-MM-DD' date — where a gap-filling CSV should start.
+function nextDay(ymd: string) {
+  const [y, m, d] = ymd.slice(0, 10).split('-').map(Number);
+  const dt = new Date(y ?? 0, (m ?? 1) - 1, (d ?? 1) + 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
 async function loadAccounts() {
   allAccounts.value = (await api.getAccounts()).filter(a => a.type !== 'investment');
   // Keep a valid selection: fall back to the first active account.
@@ -389,6 +409,12 @@ const exportTips = [
 }
 .bb-account-name { font-size: 13px; font-weight: 600; color: var(--bb-text); }
 .bb-account-type { font-size: 11px; color: var(--bb-text-dim); }
+.bb-account-sync {
+  margin-top: 6px; font-size: 10px; color: var(--bb-text-dim);
+  display: flex; flex-direction: column; gap: 1px;
+  .q-icon { vertical-align: -1px; margin-right: 2px; }
+}
+.bb-account-startfrom { color: var(--bb-accent-light); font-weight: 600; }
 
 .bb-hidden-accts {
   background: var(--bb-surface-2); border: 1px dashed var(--bb-border); border-radius: 12px; padding: 14px 16px;

@@ -263,6 +263,9 @@ export interface Account {
   // Real bank balance from Plaid, when the account is linked. Null for
   // CSV-only accounts — fall back to the transaction-derived `balance`.
   current_balance: number | null;
+  // Most recent transaction date ('YYYY-MM-DD'), or null if the account is
+  // empty. Shown on the Upload page so you know where to start a CSV.
+  last_transaction_date: string | null;
   // User-entered credit limit (credit cards only), for utilization tracking.
   credit_limit: number | null;
   // Archived accounts keep their transactions but are hidden from uploads,

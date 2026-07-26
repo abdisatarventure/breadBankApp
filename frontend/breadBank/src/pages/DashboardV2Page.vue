@@ -293,6 +293,7 @@ import type { ApexOptions } from 'apexcharts';
 import { themeColor } from 'src/services/theme';
 import { api, type DashboardData, type Account, type Bill } from 'src/services/api';
 import { auth } from 'src/services/auth';
+import { usePlaidLink } from 'src/composables/usePlaidLink';
 
 const $q = useQuasar();
 const now = new Date();
@@ -595,51 +596,10 @@ async function load() {
 const hasCategoryData = computed(() => (dash.value?.categoryBreakdown.length ?? 0) > 0);
 const hasAnyData = computed(() => hasCategoryData.value || (dash.value?.monthlyTrend?.length ?? 0) > 0);
 
-const connecting = ref(false);
 const syncing = ref(false);
-const bankError = ref('');
-
-declare global {
-  interface Window {
-    Plaid?: { create: (cfg: Record<string, unknown>) => { open: () => void } };
-  }
-}
-function loadPlaidScript(): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (window.Plaid) { resolve(); return; }
-    const s = document.createElement('script');
-    s.src = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error('Failed to load Plaid Link'));
-    document.head.appendChild(s);
-  });
-}
-async function connectBank() {
-  bankError.value = '';
-  connecting.value = true;
-  try {
-    await loadPlaidScript();
-    const { link_token } = await api.createPlaidLinkToken();
-    const handler = window.Plaid!.create({
-      token: link_token,
-      onSuccess: async (publicToken: string) => {
-        try {
-          await api.exchangePlaidToken(publicToken);
-          await load();
-        } catch (e) {
-          bankError.value = e instanceof Error ? e.message : 'Failed to import account';
-        } finally {
-          connecting.value = false;
-        }
-      },
-      onExit: () => { connecting.value = false; },
-    });
-    handler.open();
-  } catch (e) {
-    bankError.value = e instanceof Error ? e.message : 'Failed to start bank linking';
-    connecting.value = false;
-  }
-}
+// Shared Plaid Link flow; connect errors + loading state come from the
+// composable, and syncBank() writes to the same bankError ref.
+const { connecting, error: bankError, connect: connectBank } = usePlaidLink(load);
 async function syncBank() {
   bankError.value = '';
   syncing.value = true;

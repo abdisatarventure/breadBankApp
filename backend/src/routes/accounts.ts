@@ -12,6 +12,9 @@ router.get('/', async (req: AuthRequest, res: Response) => {
         SELECT
           a.id, a.name, a.type, a.institution, a.created_at, a.current_balance, a.credit_limit, a.is_archived,
           COUNT(t.id) AS transaction_count,
+          -- Most recent transaction date — the Upload page shows it as "last
+          -- activity" so you know which day to start a CSV from.
+          CONVERT(varchar(10), MAX(t.date), 120) AS last_transaction_date,
           -- Historical/backfill rows are excluded from the derived balance so a
           -- prior-year import doesn't move the dashboard's current debt/cash.
           SUM(CASE WHEN t.is_historical = 0
