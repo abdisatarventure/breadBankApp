@@ -7,6 +7,9 @@ interface AuthUser {
 const BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:3001/api';
 const STORAGE_TOKEN_KEY = 'bb_auth_token';
 const STORAGE_USER_KEY = 'bb_auth_user';
+// The shared read-only showcase account (see backend DEMO_EMAIL). Used to decide
+// whether to auto-run the guided page walkthroughs.
+const DEMO_EMAIL = 'test@gmail.com';
 
 function safeStorageGet(key: string) {
   return typeof window === 'undefined' ? null : window.localStorage.getItem(key);
@@ -191,4 +194,8 @@ export const auth = {
 
   // Authenticated = a token exists AND it hasn't expired yet.
   isAuthenticated: () => Boolean(safeStorageGet(STORAGE_TOKEN_KEY)) && !auth.isExpired(),
+
+  // Signed in as the shared showcase account. logout() clears the stored user,
+  // so a later real login on the same browser reads as non-demo.
+  isDemo: (): boolean => auth.getUser()?.email === DEMO_EMAIL,
 };

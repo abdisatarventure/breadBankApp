@@ -22,8 +22,8 @@ jobs:
       matrix:
         dir: [backend, frontend/breadBank]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 20
       - name: Audit production dependencies
@@ -35,7 +35,7 @@ jobs:
     name: Trivy filesystem scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # Install the Trivy binary directly — the marketplace action fails to
       # resolve on this repo, so we skip action resolution entirely.
       - name: Install Trivy
@@ -44,10 +44,15 @@ jobs:
         env:
           # ghcr.io rate-limits the vuln DB pull; fall back across mirrors.
           TRIVY_DB_REPOSITORY: public.ecr.aws/aquasecurity/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2
+        # Skip node_modules: dependency vulns are read from the top-level
+        # package-lock.json files, and vendored packages ship example
+        # Dockerfiles that trip the misconfig scanner but aren't part of our
+        # build (they'd be overwritten on npm install anyway).
         run: |
           trivy fs \
             --scanners vuln,secret,misconfig \
             --severity HIGH,CRITICAL \
             --ignore-unfixed \
+            --skip-dirs '**/node_modules' \
             --exit-code 1 \
             .

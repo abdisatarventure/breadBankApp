@@ -5,11 +5,20 @@
         <div class="bb-page-title">Budgets</div>
         <div class="bb-page-sub">Set monthly spending limits per category and track your progress</div>
       </div>
-      <q-btn
-        no-caps unelevated icon="auto_awesome" label="Build with AI"
-        class="bb-ai-btn"
-        @click="openPlanner"
-      />
+      <div class="row items-center q-gutter-sm">
+        <q-btn
+          no-caps flat dense icon="explore" label="Take a tour"
+          style="color: var(--bb-accent-light)"
+          @click="startTour"
+        >
+          <q-tooltip>A quick guided walkthrough</q-tooltip>
+        </q-btn>
+        <q-btn
+          no-caps unelevated icon="auto_awesome" label="Build with AI"
+          class="bb-ai-btn"
+          @click="openPlanner"
+        />
+      </div>
     </div>
 
     <div v-if="loading" class="bb-loading">
@@ -22,7 +31,7 @@
 
     <template v-else-if="data">
       <!-- Summary -->
-      <div class="row q-col-gutter-md q-mb-lg">
+      <div class="row q-col-gutter-md q-mb-lg" data-tour="budget-summary">
         <div class="col-6 col-md-4">
           <div class="bb-stat bb-stat--gradient">
             <div class="bb-stat-lbl"><span class="bb-dot" style="background:rgba(255,255,255,0.6)"></span>TOTAL BUDGETED</div>
@@ -75,7 +84,7 @@
       </div>
 
       <!-- Your budgets -->
-      <div class="bb-bg-panel q-mb-lg">
+      <div class="bb-bg-panel q-mb-lg" data-tour="budget-list">
         <div class="bb-bg-panel-hdr">
           <q-icon name="savings" size="18px" style="color: var(--bb-accent-light)" />
           <span>Your budgets</span>
@@ -156,7 +165,7 @@
         </div>
 
         <!-- Add a budget -->
-        <div class="bb-bg-add">
+        <div class="bb-bg-add" data-tour="budget-add">
           <q-select
             v-model="addCategory"
             :options="availableCategoryOptions"
@@ -166,6 +175,17 @@
             class="bb-bg-add-cat"
           />
           <q-input v-model.number="addLimit" type="number" dense outlined dark prefix="$" label="Monthly limit" class="bb-bg-add-amt" />
+          <div class="bb-preview-card">
+            <div class="bb-preview-row">
+              <div class="bb-category-icon" :style="{ background: previewBudget.color }">
+                <q-icon :name="previewBudget.icon" size="16px" color="white" />
+              </div>
+              <div class="bb-preview-main">
+                <div class="bb-preview-title">{{ previewBudget.name }}</div>
+                <div class="bb-preview-sub">{{ previewBudget.limit }}</div>
+              </div>
+            </div>
+          </div>
           <q-btn no-caps unelevated label="Add budget" :loading="adding" :disable="!addCategory || !addLimit"
             style="background:linear-gradient(135deg,var(--bb-accent),var(--bb-accent-2));color:var(--bb-on-accent);border-radius:8px"
             @click="addBudget" />
@@ -234,6 +254,8 @@
         </template>
       </q-card>
     </q-dialog>
+
+    <TourGuide v-model="tourActive" :steps="tourSteps" />
   </q-page>
 </template>
 
@@ -241,6 +263,22 @@
 import { ref, computed, onMounted } from 'vue';
 import { useQuasar } from 'quasar';
 import { api, type BudgetsData, type BudgetSuggestion, type BudgetPlanItem, type Category, type Budget, type Transaction } from 'src/services/api';
+import TourGuide, { type TourStep } from 'src/components/TourGuide.vue';
+import { usePageTour } from 'src/composables/usePageTour';
+
+// First-visit demo walkthrough (auto-runs for the demo account, replayable via
+// the header's "Take a tour" button).
+const { tourActive, startTour, maybeAutoStart } = usePageTour('budgets');
+const tourSteps: TourStep[] = [
+  { target: null, title: 'Budgets 💸',
+    body: 'Give each spending category a monthly limit, then watch how much of it you\'ve used as the month goes on.' },
+  { target: '[data-tour="budget-summary"]', title: 'Your month at a glance',
+    body: 'Total budgeted, what you\'ve spent so far, and how much is left across all your budgeted categories.' },
+  { target: '[data-tour="budget-list"]', title: 'Track every category',
+    body: 'Each budget shows a progress bar that turns amber then red as you approach the limit. Tap any limit to edit it inline, or expand a row to see the transactions behind it.' },
+  { target: '[data-tour="budget-add"]', title: 'Add a budget',
+    body: 'Pick a category and set a monthly limit — the live preview shows exactly how it\'ll look before you add it.' },
+];
 
 const $q = useQuasar();
 
@@ -270,6 +308,16 @@ const planTotal = computed(() => plan.value.reduce((a, p) => a + (Number(p.sugge
 const planLastTotal = computed(() => plan.value.reduce((a, p) => a + p.lastMonthSpent, 0));
 
 const remaining = computed(() => (data.value?.summary.totalLimit ?? 0) - (data.value?.summary.totalSpent ?? 0));
+
+const previewBudget = computed(() => {
+  const selected = categories.value.find((c) => c.id === addCategory.value);
+  return {
+    name: selected?.name ?? 'Choose a category',
+    icon: selected?.icon ?? 'label',
+    color: selected?.color ?? '#6C4ED4',
+    limit: addLimit.value != null && addLimit.value > 0 ? fmt(addLimit.value) : 'Set a monthly limit',
+  };
+});
 
 // Categories that don't already have a budget.
 const availableCategoryOptions = computed(() => {
@@ -443,7 +491,10 @@ async function trimAll() {
   }
 }
 
-onMounted(load);
+onMounted(async () => {
+  await load();
+  maybeAutoStart(); // demo-only first-visit walkthrough, once the tiles exist
+});
 </script>
 
 <style lang="scss">
@@ -519,6 +570,14 @@ onMounted(load);
 }
 .bb-bg-add-cat { min-width: 200px; flex: 1; }
 .bb-bg-add-amt { width: 150px; }
+.bb-preview-card {
+  min-width: 200px; padding: 10px 12px; border-radius: 12px;
+  background: rgba(255,255,255,0.04); border: 1px solid var(--bb-border);
+}
+.bb-preview-row { display: flex; align-items: center; gap: 10px; }
+.bb-preview-main { min-width: 0; }
+.bb-preview-title { color: var(--bb-text); font-size: 13px; font-weight: 700; }
+.bb-preview-sub { color: var(--bb-text-soft); font-size: 12px; margin-top: 2px; }
 
 // Header + actions
 .bb-budgets-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }

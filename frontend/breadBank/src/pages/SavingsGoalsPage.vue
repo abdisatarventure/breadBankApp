@@ -5,12 +5,21 @@
         <div class="bb-page-title">Savings Goals</div>
         <div class="bb-page-sub">Earmark the money in your savings toward the things you're saving up to buy</div>
       </div>
-      <q-btn
-        no-caps unelevated icon="auto_awesome" label="Suggest split with AI"
-        class="bb-ai-btn"
-        :disable="!data || data.goals.length === 0"
-        @click="openPlanner"
-      />
+      <div class="row items-center q-gutter-sm">
+        <q-btn
+          no-caps flat dense icon="explore" label="Take a tour"
+          style="color: var(--bb-accent-light)"
+          @click="startTour"
+        >
+          <q-tooltip>A quick guided walkthrough</q-tooltip>
+        </q-btn>
+        <q-btn
+          no-caps unelevated icon="auto_awesome" label="Suggest split with AI"
+          class="bb-ai-btn"
+          :disable="!data || data.goals.length === 0"
+          @click="openPlanner"
+        />
+      </div>
     </div>
 
     <div v-if="loading" class="bb-loading">
@@ -23,7 +32,7 @@
 
     <template v-else-if="data">
       <!-- Summary -->
-      <div class="row q-col-gutter-md q-mb-lg">
+      <div class="row q-col-gutter-md q-mb-lg" data-tour="savings-summary">
         <div class="col-6 col-md-4">
           <div class="bb-stat bb-stat--gradient">
             <div class="bb-stat-lbl"><span class="bb-dot" style="background:rgba(255,255,255,0.6)"></span>IN SAVINGS</div>
@@ -60,7 +69,7 @@
       </q-banner>
 
       <!-- Mandatory savings reserve (pay yourself first) -->
-      <div class="bb-bg-panel bb-reserve q-mb-lg">
+      <div class="bb-bg-panel bb-reserve q-mb-lg" data-tour="savings-reserve">
         <div class="bb-bg-panel-hdr">
           <q-icon name="lock" size="18px" style="color:#22C55E" />
           <span>Savings reserve — {{ (data.reservePct * 100).toFixed(0) }}% first</span>
@@ -101,7 +110,7 @@
       </div>
 
       <!-- Goals -->
-      <div class="bb-bg-panel q-mb-lg">
+      <div class="bb-bg-panel q-mb-lg" data-tour="savings-goals">
         <div class="bb-bg-panel-hdr">
           <q-icon name="flag" size="18px" style="color: var(--bb-accent-light)" />
           <span>Your goals</span>
@@ -257,6 +266,20 @@
           </div>
         </div>
 
+        <div class="bb-preview-card bb-preview-card--goal">
+          <div class="bb-preview-row">
+            <div class="bb-category-icon" :style="{ background: form.color }">
+              <q-icon :name="form.icon || 'flag'" size="16px" color="white" />
+            </div>
+            <div class="bb-preview-main">
+              <div class="bb-preview-title">{{ form.name.trim() || 'New savings goal' }}</div>
+              <div class="bb-preview-sub">
+                {{ Number(form.target) > 0 ? fmt(Number(form.target)) : 'Set a target amount' }}{{ form.targetDate ? ` · by ${fmtDate(form.targetDate)}` : '' }}
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="bb-planner-foot">
           <q-space />
           <div class="bb-planner-actions">
@@ -326,6 +349,8 @@
         </template>
       </q-card>
     </q-dialog>
+
+    <TourGuide v-model="tourActive" :steps="tourSteps" />
   </q-page>
 </template>
 
@@ -333,6 +358,22 @@
 import { ref, computed, onMounted } from 'vue';
 import { useQuasar } from 'quasar';
 import { api, type SavingsGoalsData, type SavingsGoal, type SavingsSplitItem } from 'src/services/api';
+import TourGuide, { type TourStep } from 'src/components/TourGuide.vue';
+import { usePageTour } from 'src/composables/usePageTour';
+
+// First-visit demo walkthrough (auto-runs for the demo account, replayable via
+// the header's "Take a tour" button).
+const { tourActive, startTour, maybeAutoStart } = usePageTour('savings');
+const tourSteps: TourStep[] = [
+  { target: null, title: 'Savings Goals 🎯',
+    body: 'Earmark the money already in your savings toward the things you\'re saving up for — a trip, a laptop, an emergency fund.' },
+  { target: '[data-tour="savings-summary"]', title: 'Where your savings stand',
+    body: 'How much is in savings, how much you\'ve set aside this month toward your target, and what\'s still free to assign to goals.' },
+  { target: '[data-tour="savings-reserve"]', title: 'Pay yourself first',
+    body: 'BreadBank tracks the money you actually move into savings each month against a target — aim to set aside this share before spending on anything else.' },
+  { target: '[data-tour="savings-goals"]', title: 'Your goals',
+    body: 'Each goal shows its progress toward the target. Hit "New goal" to add one — name it, set a target and deadline, and pick an icon and color.' },
+];
 
 const $q = useQuasar();
 
@@ -549,7 +590,10 @@ async function applyPlan() {
   }
 }
 
-onMounted(load);
+onMounted(async () => {
+  await load();
+  maybeAutoStart(); // demo-only first-visit walkthrough, once the tiles exist
+});
 </script>
 
 <style lang="scss">
@@ -625,6 +669,15 @@ onMounted(load);
 .bb-add-quick { display: flex; align-items: center; gap: 10px; }
 .bb-add-quick .q-btn { color: var(--bb-accent-light); }
 .bb-add-note { font-size: 11px; color: var(--bb-text-dim); }
+.bb-preview-card {
+  margin: 4px 0 12px; padding: 12px 14px; border-radius: 12px;
+  background: rgba(255,255,255,0.04); border: 1px solid var(--bb-border);
+}
+.bb-preview-card--goal { margin-top: 0; }
+.bb-preview-row { display: flex; align-items: center; gap: 10px; }
+.bb-preview-main { min-width: 0; }
+.bb-preview-title { color: var(--bb-text); font-size: 13px; font-weight: 700; }
+.bb-preview-sub { color: var(--bb-text-soft); font-size: 12px; margin-top: 2px; }
 
 // Dialog (editor + AI split)
 .bb-planner-card {

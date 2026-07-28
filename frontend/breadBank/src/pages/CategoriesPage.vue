@@ -5,6 +5,13 @@
         <div class="bb-page-title">Categories</div>
         <div class="bb-page-sub">Manage your categories and review unknown transactions that need labeling</div>
       </div>
+      <q-btn
+        no-caps flat dense icon="explore" label="Take a tour"
+        style="color: var(--bb-accent-light)"
+        @click="startTour"
+      >
+        <q-tooltip>A quick guided walkthrough</q-tooltip>
+      </q-btn>
     </div>
 
     <div v-if="loading" class="bb-loading">
@@ -19,7 +26,7 @@
     <template v-else>
       <div class="row q-col-gutter-md q-mb-lg">
         <div class="col-12 col-xl-4">
-          <div class="bb-panel bb-panel--compact">
+          <div class="bb-panel bb-panel--compact" data-tour="cat-create">
             <div class="bb-panel__header">
               <div>
                 <div class="bb-panel__title">Create a new category</div>
@@ -86,11 +93,18 @@
             </div>
 
             <!-- Live preview -->
-            <div class="bb-form-row bb-preview-row">
-              <div class="bb-category-icon" :style="{ background: newCategory.color || '#6C4ED4' }">
-                <q-icon :name="newCategory.icon || 'label'" size="16px" color="white" />
+            <div class="bb-form-row">
+              <div class="bb-preview-card">
+                <div class="bb-preview-row">
+                  <div class="bb-category-icon" :style="{ background: newCategory.color || '#6C4ED4' }">
+                    <q-icon :name="newCategory.icon || 'label'" size="16px" color="white" />
+                  </div>
+                  <div class="bb-preview-main">
+                    <div class="bb-preview-title">{{ newCategory.name.trim() || 'New category' }}</div>
+                    <div class="bb-preview-sub">Custom category</div>
+                  </div>
+                </div>
               </div>
-              <span class="bb-preview-name">{{ newCategory.name || 'New category' }}</span>
             </div>
 
             <div class="bb-form-row">
@@ -98,7 +112,7 @@
             </div>
           </div>
 
-          <div class="bb-panel bb-panel--compact bb-panel--list">
+          <div class="bb-panel bb-panel--compact bb-panel--list" data-tour="cat-list">
             <div class="bb-panel__header">
               <div>
                 <div class="bb-panel__title">Your categories</div>
@@ -140,7 +154,7 @@
         </div>
 
         <div class="col-12 col-xl-8">
-          <div class="bb-panel bb-panel--wide">
+          <div class="bb-panel bb-panel--wide" data-tour="cat-unknown">
             <div class="bb-panel__header">
               <div>
                 <div class="bb-panel__title">Unknown transactions</div>
@@ -310,6 +324,8 @@
         </div>
       </div>
     </q-dialog>
+
+    <TourGuide v-model="tourActive" :steps="tourSteps" />
   </q-page>
 </template>
 
@@ -317,8 +333,24 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useQuasar } from 'quasar';
 import { api, type Category, type Transaction } from 'src/services/api';
+import TourGuide, { type TourStep } from 'src/components/TourGuide.vue';
+import { usePageTour } from 'src/composables/usePageTour';
 
 const $q = useQuasar();
+
+// First-visit demo walkthrough (auto-runs for the demo account, replayable via
+// the header's "Take a tour" button).
+const { tourActive, startTour, maybeAutoStart } = usePageTour('categories');
+const tourSteps: TourStep[] = [
+  { target: null, title: 'Categories 🏷️',
+    body: 'Categories are how BreadBank groups your spending. Here you can create your own and clean up anything the app couldn\'t label automatically.' },
+  { target: '[data-tour="cat-create"]', title: 'Create a category',
+    body: 'Give it a name, pick an icon and color, and watch the live preview update. Great for custom labels like "Side hustle" or "Kids".' },
+  { target: '[data-tour="cat-list"]', title: 'Your categories',
+    body: 'Every custom and system category lives here. Click one to review its transactions or recolor it; delete a custom one to move its transactions back to Unknown.' },
+  { target: '[data-tour="cat-unknown"]', title: 'Label the unknowns',
+    body: 'Transactions the app wasn\'t sure about show up here. Assign one (or select several) to a category — BreadBank remembers the merchant and sorts it automatically next time.' },
+];
 
 const loading = ref(true);
 const loadError = ref('');
@@ -587,7 +619,10 @@ const formatDate = (value: string) => {
   return new Date(y ?? 0, (m ?? 1) - 1, d ?? 1).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 };
 
-onMounted(loadData);
+onMounted(async () => {
+  await loadData();
+  maybeAutoStart(); // demo-only first-visit walkthrough, once the panels exist
+});
 </script>
 
 <style lang="scss">
@@ -643,8 +678,14 @@ onMounted(loadData);
 }
 .bb-color-input { width: 40px; height: 26px; border: none; background: none; cursor: pointer; padding: 0; }
 
+.bb-preview-card {
+  padding: 10px 12px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--bb-border);
+}
 .bb-preview-row { display: flex; align-items: center; gap: 10px; }
-.bb-preview-name { color: var(--bb-text); font-weight: 600; font-size: 13px; }
+.bb-preview-main { min-width: 0; }
+.bb-preview-title { color: var(--bb-text); font-size: 13px; font-weight: 700; }
+.bb-preview-sub { color: var(--bb-text-soft); font-size: 12px; margin-top: 2px; }
 .bb-category-list { display: grid; gap: 12px; }
 .bb-category-item { display: flex; align-items: center; gap: 12px; background: #0E0E26; border-radius: 14px; padding: 14px; }
 .bb-category-item--clickable { cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease; border: 1px solid transparent; }
