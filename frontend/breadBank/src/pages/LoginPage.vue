@@ -51,48 +51,92 @@
           <div class="bb-login-title">Login</div>
           <div class="bb-login-sub">Welcome back — sign in to continue</div>
 
-          <q-form class="bb-form" @submit.prevent="handleLogin">
+          <q-form class="bb-form" @submit.prevent="mode === 'pin' ? handlePinLogin() : handleLogin()">
             <q-banner v-if="errorMessage" class="bb-error-banner q-mb-md" dense rounded>
               {{ errorMessage }}
             </q-banner>
 
-            <q-input
-              v-model="email"
-              type="email"
-              placeholder="Email"
-              borderless dark
-              class="bb-uinput"
-            >
-              <template #append>
-                <q-icon name="mail_outline" size="18px" />
-              </template>
-            </q-input>
+            <!-- Fast PIN sign-in for the last account used on this device -->
+            <template v-if="mode === 'pin'">
+              <div class="bb-pin-welcome">
+                <div class="bb-pin-hi">Welcome back</div>
+                <div class="bb-pin-email">{{ lastEmail }}</div>
+              </div>
 
-            <q-input
-              v-model="password"
-              :type="showPwd ? 'text' : 'password'"
-              placeholder="Password"
-              borderless dark
-              class="bb-uinput"
-            >
-              <template #append>
-                <q-icon
-                  :name="showPwd ? 'visibility_off' : 'lock_outline'"
-                  size="18px"
-                  class="cursor-pointer"
-                  @click="showPwd = !showPwd"
-                />
-              </template>
-            </q-input>
+              <q-input
+                v-model="pin"
+                type="password"
+                inputmode="numeric"
+                maxlength="8"
+                placeholder="Enter your PIN"
+                borderless dark
+                class="bb-uinput"
+                autofocus
+              >
+                <template #append>
+                  <q-icon name="pin" size="18px" />
+                </template>
+              </q-input>
 
-            <q-btn
-              type="submit"
-              no-caps unelevated
-              label="Login"
-              class="bb-login-btn"
-              :loading="loading"
-              :disable="!canSubmit || loading"
-            />
+              <q-btn
+                type="submit"
+                no-caps unelevated
+                label="Sign in with PIN"
+                class="bb-login-btn"
+                :loading="loading"
+                :disable="pin.trim().length < 4 || loading"
+              />
+
+              <div class="bb-form-links" style="margin-top:12px">
+                <span class="bb-link" @click="switchToPassword">Use password instead</span>
+                <span class="bb-link" @click="useDifferentAccount">Not you?</span>
+              </div>
+            </template>
+
+            <!-- Full email + password -->
+            <template v-else>
+              <q-input
+                v-model="email"
+                type="email"
+                placeholder="Email"
+                borderless dark
+                class="bb-uinput"
+              >
+                <template #append>
+                  <q-icon name="mail_outline" size="18px" />
+                </template>
+              </q-input>
+
+              <q-input
+                v-model="password"
+                :type="showPwd ? 'text' : 'password'"
+                placeholder="Password"
+                borderless dark
+                class="bb-uinput"
+              >
+                <template #append>
+                  <q-icon
+                    :name="showPwd ? 'visibility_off' : 'lock_outline'"
+                    size="18px"
+                    class="cursor-pointer"
+                    @click="showPwd = !showPwd"
+                  />
+                </template>
+              </q-input>
+
+              <q-btn
+                type="submit"
+                no-caps unelevated
+                label="Login"
+                class="bb-login-btn"
+                :loading="loading"
+                :disable="!canSubmit || loading"
+              />
+
+              <div v-if="lastEmail" class="bb-form-links" style="margin-top:12px">
+                <span class="bb-link" @click="switchToPin">Use a PIN instead</span>
+              </div>
+            </template>
 
             <div class="bb-demo-divider"><span>or</span></div>
 
@@ -217,6 +261,43 @@ const demoLoading = ref(false);
 const errorMessage = ref('');
 const router = useRouter();
 const $q = useQuasar();
+
+// Fast PIN sign-in: if this device remembers the last account, default to the PIN
+// screen (email shown, PIN below) instead of the full email+password form.
+const pin = ref('');
+const lastEmail = ref<string | null>(auth.lastEmail());
+const mode = ref<'pin' | 'password'>(lastEmail.value ? 'pin' : 'password');
+
+function switchToPassword() { mode.value = 'password'; pin.value = ''; errorMessage.value = ''; }
+function switchToPin() { if (lastEmail.value) { mode.value = 'pin'; errorMessage.value = ''; } }
+function useDifferentAccount() {
+  auth.forgetLastEmail();
+  lastEmail.value = null;
+  mode.value = 'password';
+  email.value = '';
+  pin.value = '';
+  errorMessage.value = '';
+}
+
+async function handlePinLogin() {
+  errorMessage.value = '';
+  if (!lastEmail.value) { mode.value = 'password'; return; }
+  if (pin.value.trim().length < 4) {
+    errorMessage.value = 'Enter your PIN (4–8 digits).';
+    return;
+  }
+  loading.value = true;
+  try {
+    await auth.loginWithPin(lastEmail.value, pin.value.trim());
+    sessionStorage.setItem('bb_sync_on_login', '1');
+    localStorage.setItem('bb_hide_amounts', '1');
+    await router.push('/app/dashboard');
+  } catch (err) {
+    errorMessage.value = err instanceof Error ? err.message : 'PIN sign-in failed.';
+  } finally {
+    loading.value = false;
+  }
+}
 
 // ── Forgot-password (security question) dialog ────────────────────────
 const forgotOpen = ref(false);
@@ -468,6 +549,10 @@ async function handleDemo() {
 
 .bb-login-title { font-size: 28px; font-weight: 700; color: var(--bb-text); }
 .bb-login-sub { font-size: 13px; color: var(--bb-text-dim); margin-top: 6px; }
+/* PIN quick sign-in: the remembered account shown above the PIN field */
+.bb-pin-welcome { margin-bottom: 14px; }
+.bb-pin-hi { font-size: 12px; color: var(--bb-text-dim); text-transform: uppercase; letter-spacing: 0.08em; }
+.bb-pin-email { font-size: 16px; font-weight: 700; color: var(--bb-text); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 // Staggered entrance, kicked off once the boot screen hands off (.bb-app-ready)
 // so everything slides into place together after the preloader.

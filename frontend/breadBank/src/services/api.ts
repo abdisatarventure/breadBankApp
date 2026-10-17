@@ -78,9 +78,8 @@ export interface DashboardData {
   categoryBreakdown: { category: string; total: number }[];
   monthlyTrend: { month: string; monthKey: string; spending: number; income: number }[];
   topMerchants: { merchant: string; total: number; txCount: number }[];
-  parkingSpend: number;
-  parkingTxCount: number;
-  parkingSpendYtd: number;
+  // The user-chosen spotlight category (null until they pick one on the tile).
+  tracker: { category: string; month: number; count: number; ytd: number } | null;
   anomalies: SpendingAnomaly[];
 }
 
@@ -169,6 +168,10 @@ export interface Transaction {
   reimburses_transaction_id: number | null;
   // For an expense: total reimbursed against it (0 if nothing linked).
   reimbursed_amount: number;
+  // Manual reimbursement recorded on this expense — money paid back outside the
+  // linked banks (cash, Venmo, Zelle, …) — plus its free-text label.
+  misc_reimbursed: number;
+  misc_reimbursed_note: string | null;
 }
 
 export interface ReimbursementOption {
@@ -274,7 +277,7 @@ export interface Account {
 }
 
 export interface PlaidLinkStatus {
-  linked: { institution: string; created_at: string }[];
+  linked: { id: number; institution: string; created_at: string }[];
 }
 
 export interface InvestmentAccount {
@@ -428,7 +431,7 @@ export const api = {
     const q = params && Object.keys(params).length ? '?' + new URLSearchParams(params).toString() : '';
     return requestBlob(`/transactions/export${q}`);
   },
-  updateTransaction: (id: number, body: { categoryId?: number; notes?: string; merchant?: string; date?: string }) =>
+  updateTransaction: (id: number, body: { categoryId?: number; notes?: string; merchant?: string; date?: string; miscReimbursed?: number; miscReimbursedNote?: string }) =>
     request<{ success: boolean }>(`/transactions/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   getReimbursements: (id: number) =>
     request<{ linked: ReimbursementOption[]; available: ReimbursementOption[] }>(`/transactions/${id}/reimbursements`),
@@ -476,9 +479,13 @@ export const api = {
   getSubscriptions: () => request<SubscriptionsData>('/subscriptions'),
 
   // User preferences (per-account, stored server-side)
-  getSettings: () => request<{ theme: string }>('/settings'),
+  getSettings: () => request<{ theme: string; trackedCategory: string | null }>('/settings'),
   setTheme: (theme: string) =>
     request<{ theme: string }>('/settings/theme', { method: 'PUT', body: JSON.stringify({ theme }) }),
+  setTrackedCategory: (category: string | null) =>
+    request<{ trackedCategory: string | null }>('/settings/tracked-category', {
+      method: 'PUT', body: JSON.stringify({ category }),
+    }),
 
   // Bill calendar
   getCalendar: (from?: string, to?: string) => {
@@ -518,6 +525,8 @@ export const api = {
 
   // Plaid (bank linking)
   getPlaidStatus: () => request<PlaidLinkStatus>('/plaid/status'),
+  disconnectPlaidItem: (id: number) =>
+    request<{ success: boolean; institution: string }>(`/plaid/item/${id}`, { method: 'DELETE' }),
   createPlaidLinkToken: () =>
     request<{ link_token: string }>('/plaid/link-token', { method: 'POST' }),
   exchangePlaidToken: (publicToken: string) =>

@@ -74,6 +74,8 @@ router.get('/', async (req: AuthRequest, res: Response) => {
       SELECT
         t.id, t.date, t.description, t.merchant, t.amount, t.type,
         t.notes, t.is_recurring, t.created_at, t.reimburses_transaction_id,
+        -- Manual reimbursement paid back outside the linked banks (cash/Venmo/…).
+        ISNULL(t.misc_reimbursed, 0) AS misc_reimbursed, t.misc_reimbursed_note,
         c.name  AS category,      c.icon  AS category_icon, c.color AS category_color,
         a.name  AS account_name,  a.institution,
         -- Total reimbursed against this expense (0 when nothing is linked), so the
@@ -299,7 +301,8 @@ router.put('/:id', async (req: AuthRequest, res: Response) => {
       return;
     }
 
-    const { notes, merchant, date } = req.body as { notes?: string; merchant?: string; date?: string };
+    const { notes, merchant, date, miscReimbursed, miscReimbursedNote } =
+      req.body as { notes?: string; merchant?: string; date?: string; miscReimbursed?: number; miscReimbursedNote?: string };
 
     // Optional date override (e.g. a paycheck that posted a couple days early).
     // Accept a plain calendar date so no timezone shift occurs.
@@ -307,6 +310,17 @@ router.put('/:id', async (req: AuthRequest, res: Response) => {
       res.status(400).json({ error: 'date must be in YYYY-MM-DD format' });
       return;
     }
+
+    // Optional manual reimbursement recorded on this expense (cash/Venmo/etc). When
+    // present it must be a non-negative amount; the accompanying note is its label.
+    const miscProvided = miscReimbursed !== undefined && miscReimbursed !== null;
+    const miscAmount = miscProvided ? Number(miscReimbursed) : null;
+    if (miscProvided && (!Number.isFinite(miscAmount) || (miscAmount as number) < 0)) {
+      res.status(400).json({ error: 'miscReimbursed must be a non-negative number' });
+      return;
+    }
+    // Only touch the note when an amount is being set; clear it when the amount is 0.
+    const miscNote = miscProvided ? ((miscAmount as number) > 0 ? (miscReimbursedNote ?? '').slice(0, 200) : '') : null;
 
     if (categoryId !== null && !(await categoryUsableByUser(req.userId!, categoryId))) {
       res.status(404).json({ error: 'Category not found' });
@@ -320,12 +334,16 @@ router.put('/:id', async (req: AuthRequest, res: Response) => {
       .input('notes',      sql.NVarChar(1000), notes    ?? null)
       .input('merchant',   sql.NVarChar(200),  merchant ?? null)
       .input('date',       sql.Date,           date     ?? null)
+      .input('miscAmount', sql.Decimal(12, 2), miscAmount)
+      .input('miscNote',   sql.NVarChar(200),  miscNote)
       .query(`
         UPDATE transactions SET
-          category_id     = COALESCE(@categoryId, category_id),
-          notes           = COALESCE(@notes,      notes),
-          merchant        = COALESCE(@merchant,   merchant),
-          date            = COALESCE(@date,       date),
+          category_id          = COALESCE(@categoryId, category_id),
+          notes                = COALESCE(@notes,      notes),
+          merchant             = COALESCE(@merchant,   merchant),
+          date                 = COALESCE(@date,       date),
+          misc_reimbursed      = COALESCE(@miscAmount, misc_reimbursed),
+          misc_reimbursed_note = COALESCE(@miscNote,   misc_reimbursed_note),
           -- Mark the date as user-set so a later Plaid sync won't reset it.
           date_overridden = CASE WHEN @date IS NOT NULL THEN 1 ELSE date_overridden END
         WHERE id = @id AND user_id = @userId

@@ -276,21 +276,33 @@
           </div>
         </div>
 
-        <!-- Metropolis Parking -->
+        <!-- Category tracker — pick any category to spotlight -->
         <div class="col-6 col-md-3">
           <div class="bb-stat">
-            <div class="bb-stat-lbl">
+            <div class="bb-stat-lbl bb-track-lbl">
               <span class="bb-dot" style="background:#F59E0B"></span>
-              METROPOLIS PARKING
+              <q-select
+                v-model="trackedCategory"
+                :options="categoryNames"
+                dense options-dense dark borderless clearable
+                placeholder="Track a category…"
+                class="bb-track-select"
+                @update:model-value="onTrackChange"
+              />
             </div>
-            <div class="bb-stat-val">{{ money(dash?.parkingSpend ?? 0) }}</div>
-            <div class="bb-stat-row">
-              <span class="bb-stat-cmp">
-                {{ (dash?.parkingTxCount ?? 0) === 1 ? '1 charge' : (dash?.parkingTxCount ?? 0) + ' charges' }} this month
-              </span>
-            </div>
-            <div class="bb-stat-row">
-              <span class="bb-stat-cmp">{{ money(dash?.parkingSpendYtd ?? 0) }} so far this year</span>
+            <template v-if="dash?.tracker">
+              <div class="bb-stat-val">{{ money(dash.tracker.month) }}</div>
+              <div class="bb-stat-row">
+                <span class="bb-stat-cmp">
+                  {{ dash.tracker.count === 1 ? '1 charge' : dash.tracker.count + ' charges' }} this month
+                </span>
+              </div>
+              <div class="bb-stat-row">
+                <span class="bb-stat-cmp">{{ money(dash.tracker.ytd) }} so far this year</span>
+              </div>
+            </template>
+            <div v-else class="bb-stat-row" style="margin-top:6px">
+              <span class="bb-stat-cmp">Pick a category above to spotlight its spending.</span>
             </div>
           </div>
         </div>
@@ -310,7 +322,7 @@
 
         <!-- Spending by Category -->
         <div class="col-12 col-md-6">
-          <div class="bb-chart-card">
+          <div class="bb-chart-card" data-tour="chart-cats">
             <div class="bb-chart-hdr">
               <div>
                 <div class="bb-chart-title">Spending by Category</div>
@@ -327,7 +339,7 @@
 
         <!-- Monthly Trend -->
         <div class="col-12 col-md-6">
-          <div class="bb-chart-card">
+          <div class="bb-chart-card" data-tour="chart-trend">
             <div class="bb-chart-hdr">
               <div>
                 <div class="bb-chart-title">Monthly Spending Trend</div>
@@ -379,10 +391,15 @@ const tourSteps: TourStep[] = [
     body: 'What you actually spent this month. Card payments, transfers and reimbursements are excluded automatically, so this is your true spending — not money just moving around.' },
   { target: '[data-tour="savings"]', title: 'Net Savings',
     body: 'Income minus spending, with your savings rate — and how much you moved into savings this month.' },
-  { target: '[data-tour="charts"]', title: 'Where your money goes',
-    body: 'See spending broken down by category and how it trends month over month.' },
+  { target: '[data-tour="chart-cats"]', title: 'Where your money goes',
+    body: 'Your spending this month broken down by category — biggest first.' },
+  { target: '[data-tour="chart-trend"]', title: 'Spending over time',
+    body: 'How your total spending has trended over the last 6 months.' },
   { target: '[data-tour="nav"]', title: 'Explore everything',
-    body: 'Jump into Transactions (categorize charges & link reimbursements to see true cost), Reports, Budgets, Savings Goals, Bills, and upload statements — all from here.' },
+    body: 'Jump into Transactions, Reports, Budgets, Savings Goals, Bills and more — all from this menu.',
+    // Pop the side menu open on phones so it can be highlighted, then close it.
+    onEnter: () => window.dispatchEvent(new CustomEvent('bb-tour-nav', { detail: true })),
+    onLeave: () => window.dispatchEvent(new CustomEvent('bb-tour-nav', { detail: false })) },
   { target: null, title: "You're all set 🎉",
     body: "That's the tour! Click around freely — it's all demo data, so nothing here is real. Enjoy exploring BreadBank." },
 ];
@@ -564,17 +581,35 @@ async function loadAiSummary() {
 
 async function load() {
   try {
-    const [dashData, acctData] = await Promise.all([
+    const [dashData, acctData, cats] = await Promise.all([
       api.getDashboard(),
       api.getAccounts(),
+      api.getCategories(),
     ]);
     dash.value     = dashData;
     accounts.value = acctData;
+    categoryNames.value  = cats.map((c) => c.name);
+    trackedCategory.value = dashData.tracker?.category ?? null;
   } catch (e) {
     loadError.value = e instanceof Error ? e.message : 'Failed to load dashboard';
     console.error(e);
   } finally {
     loading.value = false;
+  }
+}
+
+// Dashboard "track a category" tile: options + current selection, persisted per
+// user. Changing it saves the choice and refreshes the tile's month/YTD figures.
+const categoryNames = ref<string[]>([]);
+const trackedCategory = ref<string | null>(null);
+async function onTrackChange(val: string | null) {
+  try {
+    await api.setTrackedCategory(val ?? null);
+    const d = await api.getDashboard();
+    dash.value = d;
+    trackedCategory.value = d.tracker?.category ?? null;
+  } catch (e) {
+    console.error(e);
   }
 }
 
@@ -722,6 +757,15 @@ const categoryOpts = computed<ApexOptions>(() => ({
 
 <style lang="scss">
 .bb-dash { background-color: var(--bb-bg); min-height: 100vh; }
+
+/* ── Dashboard "track a category" tile ──────────────────────── */
+.bb-track-lbl { display: flex; align-items: center; gap: 6px; }
+.bb-track-select { flex: 1; min-width: 0; }
+/* Make the dropdown read like the tile's label (small, uppercase, dim). */
+.bb-track-select .q-field__native,
+.bb-track-select .q-field__native span { font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--bb-text-soft); font-weight: 600; }
+.bb-track-select .q-field__control { min-height: 24px; }
+.bb-track-select .q-field__marginal { height: 24px; }
 
 /* ── Per-card debt + utilization inside the Total Debt tile ──── */
 .bb-debt-util { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }

@@ -37,6 +37,13 @@ function mapAccountType(a: AccountBase): string {
 // The frontend feeds this into Plaid Link to open the bank-login widget.
 router.post('/link-token', async (req: AuthRequest, res: Response) => {
   try {
+    // OAuth banks (Wells Fargo, Chase, …) send the browser to their site to log
+    // in, then back to this redirect_uri with ?oauth_state_id=… so Link can
+    // resume. Web OAuth won't complete without it. Must EXACTLY match a URI
+    // registered in the Plaid Dashboard (Team Settings → API → Allowed redirect
+    // URIs) and be HTTPS. Left off when unset so plain (non-OAuth) linking still
+    // works during setup.
+    const redirectUri = process.env.PLAID_REDIRECT_URI?.trim();
     const result = await plaid.linkTokenCreate({
       user: { client_user_id: String(req.userId) },
       client_name: 'BreadBank',
@@ -50,6 +57,7 @@ router.post('/link-token', async (req: AuthRequest, res: Response) => {
       transactions: { days_requested: 730 },
       country_codes: [CountryCode.Us],
       language: 'en',
+      ...(redirectUri ? { redirect_uri: redirectUri } : {}),
     });
     res.json({ link_token: result.data.link_token });
   } catch (err) {
@@ -161,10 +169,33 @@ router.get('/status', async (req: AuthRequest, res: Response) => {
     const pool = getPool();
     const result = await pool.request()
       .input('userId', sql.Int, req.userId)
-      .query(`SELECT institution, created_at FROM plaid_items WHERE user_id = @userId ORDER BY created_at DESC`);
+      .query(`SELECT id, institution, created_at FROM plaid_items WHERE user_id = @userId ORDER BY created_at DESC`);
     res.json({ linked: result.recordset });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch link status' });
+  }
+});
+
+// ── 4b. Disconnect ONE linked bank ─────────────────────────────────
+// Revokes the item's access token at Plaid (which STOPS its monthly billing) and
+// cleans up locally, keeping any CSV/manual history. Scoped to the caller's own
+// items so a user can only remove a bank they linked.
+router.delete('/item/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    const id = parseInt(req.params.id ?? '0');
+    if (!id) { res.status(400).json({ error: 'Invalid bank id' }); return; }
+    const row = (await getPool().request()
+      .input('userId', sql.Int, req.userId)
+      .input('id', sql.Int, id)
+      .query(`SELECT id, access_token, institution FROM plaid_items WHERE id = @id AND user_id = @userId`)
+    ).recordset[0] as { id: number; access_token: string; institution: string } | undefined;
+    if (!row) { res.status(404).json({ error: 'Linked bank not found' }); return; }
+
+    await removeLinkedItem(req.userId!, row);
+    res.json({ success: true, institution: row.institution });
+  } catch (err) {
+    console.error('Plaid disconnect error:', err);
+    res.status(500).json({ error: 'Failed to disconnect bank' });
   }
 });
 
@@ -415,6 +446,32 @@ async function syncItem(userId: number, accessToken: string, itemId: string): Pr
     acctMap.set(r.plaid_account_id, { id: r.id, type: r.type });
   }
 
+  // ── Preserve user edits across pending→posted swaps ──────────────────
+  // Plaid replaces a pending transaction with a brand-new POSTED one (a new
+  // transaction_id) and puts the pending id in `removed` + sets
+  // pending_transaction_id on the posted row. Without bridging them, the delete
+  // below wipes the user's work on that transaction — the reimbursement amount,
+  // note, category, manual date — and orphans any paybacks LINKED to it. Capture
+  // those edits NOW (before the delete) keyed by the posted transaction_id.
+  type PreservedEdit = {
+    oldRowId: number; misc_reimbursed: number; misc_reimbursed_note: string | null;
+    notes: string | null; category_id: number | null; date_overridden: boolean;
+    date: Date; reimburses_transaction_id: number | null;
+  };
+  const preserved = new Map<string, PreservedEdit>();
+  for (const t of added) {
+    const pendingId = t.pending_transaction_id;
+    if (!pendingId) continue;
+    const r = await pool.request()
+      .input('userId', sql.Int, userId)
+      .input('pid', sql.NVarChar(100), pendingId)
+      .query(`SELECT TOP 1 id AS oldRowId, misc_reimbursed, misc_reimbursed_note, notes,
+                     category_id, date_overridden, date, reimburses_transaction_id
+              FROM transactions WHERE user_id = @userId AND plaid_transaction_id = @pid`);
+    const row = r.recordset[0] as PreservedEdit | undefined;
+    if (row) preserved.set(t.transaction_id, row);
+  }
+
   // Remove deleted transactions.
   for (const txId of removed) {
     await pool.request()
@@ -449,10 +506,13 @@ async function syncItem(userId: number, accessToken: string, itemId: string): Pr
     const { type, amount } = normalizeAmount(t.amount);
     const c = cat.get(t.transaction_id);
 
+    // A posted row that supersedes a pending one the user had already edited.
+    const pre = preserved.get(t.transaction_id);
+
     // RSM paychecks post a few days early — snap to the scheduled 1st/15th so the
     // income lands in the right month. Mark date_overridden so a later Plaid
     // "modified" event won't reset it back to the early posting date.
-    let date = t.date;
+    let date: string | Date = t.date;
     let dateOverridden = 0;
     if (isRsmPayroll(t.name)) {
       const [yy, mm, dd] = t.date.split('-').map(Number);
@@ -460,8 +520,10 @@ async function syncItem(userId: number, accessToken: string, itemId: string): Pr
       date = `${snapped.getFullYear()}-${String(snapped.getMonth() + 1).padStart(2, '0')}-${String(snapped.getDate()).padStart(2, '0')}`;
       dateOverridden = 1;
     }
+    // A date the user set on the pending row wins over the posted date.
+    if (pre?.date_overridden) { date = pre.date; dateOverridden = 1; }
 
-    await pool.request()
+    const ins = await pool.request()
       .input('userId', sql.Int, userId)
       .input('accountId', sql.Int, acct.id)
       .input('uploadId', sql.Int, uploadId)
@@ -471,8 +533,14 @@ async function syncItem(userId: number, accessToken: string, itemId: string): Pr
       .input('merchant', sql.NVarChar(200), c?.merchant ?? t.merchant_name ?? t.name)
       .input('amount', sql.Decimal(12, 2), amount)
       .input('type', sql.NVarChar(10), type)
-      .input('categoryId', sql.Int, c?.categoryId ?? null)
+      // Keep the user's category from the pending row; else use fresh categorization.
+      .input('categoryId', sql.Int, pre?.category_id ?? c?.categoryId ?? null)
       .input('dateOverridden', sql.Bit, dateOverridden)
+      // Carry the user's edits across the pending→posted swap (0/null for normal adds).
+      .input('misc', sql.Decimal(12, 2), pre?.misc_reimbursed ?? 0)
+      .input('miscNote', sql.NVarChar(200), pre?.misc_reimbursed_note ?? null)
+      .input('notes', sql.NVarChar(1000), pre?.notes ?? null)
+      .input('reimbTxId', sql.Int, pre?.reimburses_transaction_id ?? null)
       .query(`
         IF NOT EXISTS (SELECT 1 FROM transactions WHERE user_id = @userId AND plaid_transaction_id = @plaidTxId)
            -- Also skip rows the user already has from a CSV upload of the same
@@ -484,10 +552,26 @@ async function syncItem(userId: number, accessToken: string, itemId: string): Pr
                              AND plaid_transaction_id IS NULL
                              AND date = @date AND amount = @amount AND type = @type)
           INSERT INTO transactions
-            (user_id, account_id, upload_id, plaid_transaction_id, date, description, merchant, amount, type, category_id, date_overridden)
+            (user_id, account_id, upload_id, plaid_transaction_id, date, description, merchant, amount, type,
+             category_id, date_overridden, misc_reimbursed, misc_reimbursed_note, notes, reimburses_transaction_id)
+          OUTPUT INSERTED.id
           VALUES
-            (@userId, @accountId, @uploadId, @plaidTxId, @date, @description, @merchant, @amount, @type, @categoryId, @dateOverridden)
+            (@userId, @accountId, @uploadId, @plaidTxId, @date, @description, @merchant, @amount, @type,
+             @categoryId, @dateOverridden, @misc, @miscNote, @notes, @reimbTxId)
       `);
+
+    // If this posted row replaced an edited pending row, re-point any paybacks
+    // that were LINKED to the old (now-deleted) pending row onto the new row, so
+    // the reimbursement stays whole.
+    const newId = (ins.recordset[0] as { id: number } | undefined)?.id;
+    if (pre && newId) {
+      await pool.request()
+        .input('userId', sql.Int, userId)
+        .input('oldId', sql.Int, pre.oldRowId)
+        .input('newId', sql.Int, newId)
+        .query(`UPDATE transactions SET reimburses_transaction_id = @newId
+                WHERE user_id = @userId AND reimburses_transaction_id = @oldId`);
+    }
   }
 
   // Apply edits Plaid reports for already-imported transactions.

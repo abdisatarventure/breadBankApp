@@ -11,4 +11,6 @@ if (!process.env.JWT_SECRET) {
 }
 
 export const JWT_SECRET = process.env.JWT_SECRET;
-export const JWT_EXPIRES = '8h';
+// Keep users signed in for a month so they rarely re-authenticate; a quick PIN
+// (see /auth/login-pin) lets them get back in fast when it does lapse.
+export const JWT_EXPIRES = '30d';

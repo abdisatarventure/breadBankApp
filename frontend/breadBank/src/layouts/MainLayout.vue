@@ -265,12 +265,15 @@ function forceLogout() {
 }
 
 function scheduleExpiryLogout() {
+  if (expiryTimer) { clearTimeout(expiryTimer); expiryTimer = null; }
   const exp = auth.tokenExpiresAt();
   if (!exp) return;
   const ms = exp - Date.now();
   if (ms <= 0) { forceLogout(); return; }
-  // Clamp: setTimeout overflows past ~24.8 days.
-  expiryTimer = setTimeout(forceLogout, Math.min(ms, 2_147_000_000));
+  // setTimeout overflows past ~24.8 days, so for a longer-lived (30-day) session
+  // re-arm the timer when we get close instead of logging the user out early.
+  const MAX = 2_147_000_000;
+  expiryTimer = setTimeout(ms > MAX ? scheduleExpiryLogout : forceLogout, Math.min(ms, MAX));
 }
 
 function onVisibilityChange() {
@@ -336,9 +339,18 @@ async function checkBillReminders() {
   } catch { /* reminders are best-effort; never block the app */ }
 }
 
+// The guided tour asks us to open/close the mobile drawer so its "Explore
+// everything" step can highlight the nav (hidden behind the hamburger on
+// phones). No-op on desktop, where the drawer is docked anyway.
+function onTourNav(e: Event) {
+  if (window.innerWidth >= DRAWER_BREAKPOINT) return;
+  drawerOpen.value = Boolean((e as CustomEvent<boolean>).detail);
+}
+
 onUnmounted(() => {
   if (expiryTimer) clearTimeout(expiryTimer);
   document.removeEventListener('visibilitychange', onVisibilityChange);
+  window.removeEventListener('bb-tour-nav', onTourNav);
 });
 
 onMounted(async () => {
@@ -353,6 +365,7 @@ onMounted(async () => {
 
   scheduleExpiryLogout();
   document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('bb-tour-nav', onTourNav);
   void checkBillReminders();
   // The Claude-credit warning only matters to the app owner (who funds the
   // Anthropic account) — never show it to other users or the demo.

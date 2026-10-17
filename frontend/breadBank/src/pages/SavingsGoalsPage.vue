@@ -33,29 +33,18 @@
     <template v-else-if="data">
       <!-- Summary -->
       <div class="row q-col-gutter-md q-mb-lg" data-tour="savings-summary">
-        <div class="col-6 col-md-4">
+        <div class="col-6 col-md-6">
           <div class="bb-stat bb-stat--gradient">
-            <div class="bb-stat-lbl"><span class="bb-dot" style="background:rgba(255,255,255,0.6)"></span>IN SAVINGS</div>
+            <div class="bb-stat-lbl"><span class="bb-dot" style="background:rgba(255,255,255,0.6)"></span>SAVINGS BALANCE</div>
             <div class="bb-stat-val">{{ fmt(data.inSavings) }}</div>
-            <div class="bb-stat-row"><span class="bb-stat-cmp">{{ fmt(data.savedThisMonth) }} moved in this month</span></div>
+            <div class="bb-stat-row"><span class="bb-stat-cmp">current balance in your savings account</span></div>
           </div>
         </div>
-        <div class="col-6 col-md-4">
+        <div class="col-6 col-md-6">
           <div class="bb-stat">
-            <div class="bb-stat-lbl"><span class="bb-dot" style="background: var(--bb-accent)"></span>THIS MONTH'S 20%</div>
-            <div class="bb-stat-val">{{ fmt(data.reserve.savedThisMonth) }}</div>
-            <div class="bb-stat-row">
-              <span class="bb-stat-cmp">of {{ fmt(data.reserve.targetThisMonth) }} target · {{ data.reserve.pct.toFixed(0) }}%</span>
-            </div>
-          </div>
-        </div>
-        <div class="col-6 col-md-4">
-          <div class="bb-stat">
-            <div class="bb-stat-lbl"><span class="bb-dot" style="background:#22C55E"></span>AVAILABLE FOR GOALS</div>
-            <div class="bb-stat-val">{{ fmt(data.availableForGoals) }}</div>
-            <div class="bb-stat-row">
-              <span class="bb-stat-cmp">savings not yet earmarked to a goal</span>
-            </div>
+            <div class="bb-stat-lbl"><span class="bb-dot" style="background:#22C55E"></span>ADDED THIS MONTH</div>
+            <div class="bb-stat-val">{{ fmt(data.savedThisMonth) }}</div>
+            <div class="bb-stat-row"><span class="bb-stat-cmp">deposited into savings this month</span></div>
           </div>
         </div>
       </div>

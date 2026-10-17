@@ -23,39 +23,54 @@ function round2(n: number): number {
 async function monthTotals(userId: number): Promise<{ income: number; net: number }> {
   const now = new Date();
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  const startOfNextMo = new Date(now.getFullYear(), now.getMonth() + 1, 1);
   const res = await getPool().request()
     .input('userId', sql.Int, userId)
     .input('start', sql.Date, startOfMonth)
+    .input('end', sql.Date, startOfNextMo)
     .query(`
       SELECT SUM(${SPEND_AMOUNT}) AS spending, SUM(${INCOME_AMOUNT}) AS income
       FROM transactions t LEFT JOIN categories c ON t.category_id = c.id
-      WHERE t.user_id = @userId AND t.date >= @start
+      WHERE t.user_id = @userId AND t.date >= @start AND t.date < @end
     `);
   const r = res.recordset[0] as { spending: number | null; income: number | null } | undefined;
   const income = Number(r?.income) || 0;
   return { income, net: income - (Number(r?.spending) || 0) };
 }
 
-// The REAL money you've moved into savings, straight from the 'Savings' category
-// on your bank transactions (deposits in, withdrawals out). This is the ground
-// truth the whole page reconciles against — not the manual contribution ledger.
-async function actualSavings(userId: number): Promise<{ thisMonth: number; lifetime: number }> {
+// The REAL money in savings, read straight from the SAVINGS ACCOUNT itself so it
+// can't be thrown off by how an individual transfer leg happens to be categorized
+// (a checking→savings transfer posts two rows; only the savings-side credit is
+// counted here, so each deposit lands exactly once):
+//   • thisMonth = money ADDED to savings this month — gross deposits (credits)
+//     landing in a savings-type account. Answers "how much did I add this month".
+//   • balance   = the current balance of your savings account(s), from the bank.
+async function actualSavings(userId: number): Promise<{ thisMonth: number; balance: number }> {
   const now = new Date();
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  const res = await getPool().request()
-    .input('userId', sql.Int, userId)
-    .input('start', sql.Date, startOfMonth)
-    .query(`
-      SELECT
-        ISNULL(SUM(CASE WHEN t.date >= @start
-                        THEN (CASE WHEN t.type='debit' THEN t.amount ELSE -t.amount END)
-                        ELSE 0 END), 0) AS thisMonth,
-        ISNULL(SUM(CASE WHEN t.type='debit' THEN t.amount ELSE -t.amount END), 0) AS lifetime
-      FROM transactions t JOIN categories c ON c.id = t.category_id
-      WHERE t.user_id = @userId AND c.name = 'Savings'
-    `);
-  const row = res.recordset[0] as { thisMonth: number; lifetime: number };
-  return { thisMonth: round2(Number(row.thisMonth)), lifetime: round2(Number(row.lifetime)) };
+  const startOfNextMo = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  const pool = getPool();
+  const [flow, bal] = await Promise.all([
+    pool.request()
+      .input('userId', sql.Int, userId)
+      .input('start', sql.Date, startOfMonth)
+      .input('end', sql.Date, startOfNextMo)
+      .query(`
+        SELECT ISNULL(SUM(CASE WHEN t.type = 'credit' THEN t.amount ELSE 0 END), 0) AS thisMonth
+        FROM transactions t JOIN accounts a ON a.id = t.account_id
+        WHERE t.user_id = @userId AND a.type = 'savings' AND t.date >= @start AND t.date < @end
+      `),
+    pool.request()
+      .input('userId', sql.Int, userId)
+      .query(`
+        SELECT ISNULL(SUM(ISNULL(a.current_balance, 0)), 0) AS balance
+        FROM accounts a WHERE a.user_id = @userId AND a.type = 'savings'
+      `),
+  ]);
+  return {
+    thisMonth: round2(Number((flow.recordset[0] as { thisMonth: number }).thisMonth)),
+    balance: round2(Number((bal.recordset[0] as { balance: number }).balance)),
+  };
 }
 
 // Ensure the user's single built-in Savings (reserve) bucket exists and return its id.
@@ -106,7 +121,7 @@ async function monthlyState(userId: number, reserveId: number) {
 
   // "Available for goals" is a STOCK: the real money sitting in savings that
   // hasn't been earmarked to a specific purchase goal yet.
-  const availableForGoals = Math.max(0, round2(saved.lifetime - othersLifetime));
+  const availableForGoals = Math.max(0, round2(saved.balance - othersLifetime));
   // The monthly flow pot the AI split works from (80% of this month's net, less
   // what's already allocated) — kept for the "split this month's leftover" tool.
   const available = Math.max(0, round2(net - reserveTarget - othersThisMonth));
@@ -115,7 +130,7 @@ async function monthlyState(userId: number, reserveId: number) {
     income,
     net,
     savedThisMonth: saved.thisMonth,
-    savedLifetime: saved.lifetime,
+    savedBalance: saved.balance,
     reserveTarget,
     reserveThisMonth,
     reserveRemaining,
@@ -170,8 +185,8 @@ router.get('/', async (req: AuthRequest, res: Response) => {
       goals,
       reserve: {
         id: reserveId,
-        // Real money in savings (from the 'Savings' category), not a manual ledger.
-        savedLifetime: state.savedLifetime,
+        // Current savings-account balance (from the bank), and money added this month.
+        savedLifetime: state.savedBalance,
         savedThisMonth: state.reserveThisMonth,
         targetThisMonth: state.reserveTarget,
         remainingThisMonth: state.reserveRemaining,
@@ -185,8 +200,8 @@ router.get('/', async (req: AuthRequest, res: Response) => {
       },
       reservePct: RESERVE_PCT,
       netSavings: state.net,
-      // The real savings stock and how much of it is free to put toward goals.
-      inSavings: state.savedLifetime,
+      // The current savings balance and how much of it is free to put toward goals.
+      inSavings: state.savedBalance,
       savedThisMonth: state.savedThisMonth,
       availableForGoals: state.availableForGoals,
       allocatedToOthersThisMonth: state.othersThisMonth,

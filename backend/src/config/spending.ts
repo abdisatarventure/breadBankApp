@@ -23,7 +23,10 @@ export const SPENDING_FILTER = `ISNULL(c.name, '') NOT IN ('Transfer', 'Income',
 
 // Net spend for a single row: debits add, credit refunds subtract. Use when the
 // surrounding query has already restricted rows to spending categories.
-export const NET_SPEND = `(CASE WHEN t.type = 'debit' THEN t.amount ELSE -t.amount END)`;
+// A debit is also reduced by any MISC reimbursement recorded on it (money paid
+// back outside the linked banks — cash, Venmo, Zelle — see migrateMiscReimbursement),
+// so an $80 dinner with $40 Venmo'd back counts as $40 of spend everywhere.
+export const NET_SPEND = `(CASE WHEN t.type = 'debit' THEN t.amount - ISNULL(t.misc_reimbursed, 0) ELSE -t.amount END)`;
 
 // Net spend that is zero for Transfer/Income rows — use inside SUM(...) when the
 // query spans every category (no category filter in the WHERE clause).

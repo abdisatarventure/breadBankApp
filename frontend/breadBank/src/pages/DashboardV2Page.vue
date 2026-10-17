@@ -269,12 +269,12 @@
             </div>
           </div>
 
-          <!-- Parking — only if the user actually has parking spend -->
-          <div v-if="(dash?.parkingTxCount ?? 0) > 0" class="col-12 col-md-4">
+          <!-- Tracked category — the one the user chose to spotlight (Dashboard) -->
+          <div v-if="dash?.tracker" class="col-12 col-md-4">
             <div class="bb-chart-card">
-              <div class="bb-chart-title">Parking (Metropolis)</div>
-              <div class="bb2-kv"><span>This month</span><strong>{{ money(dash?.parkingSpend ?? 0) }} · {{ dash?.parkingTxCount ?? 0 }} visits</strong></div>
-              <div class="bb2-kv bb2-kv--dim"><span>Year to date</span><strong>{{ money(dash?.parkingSpendYtd ?? 0) }}</strong></div>
+              <div class="bb-chart-title">{{ dash.tracker.category }}</div>
+              <div class="bb2-kv"><span>This month</span><strong>{{ money(dash.tracker.month) }} · {{ dash.tracker.count }} {{ dash.tracker.count === 1 ? 'charge' : 'charges' }}</strong></div>
+              <div class="bb2-kv bb2-kv--dim"><span>Year to date</span><strong>{{ money(dash.tracker.ytd) }}</strong></div>
             </div>
           </div>
         </div>
@@ -553,6 +553,10 @@ function formatBold(text: string) {
   return escaped.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
 }
 
+// Cache key is scoped to the signed-in user so one account never shows another
+// account's summary (sessionStorage survives the logout reload).
+const aiCacheKey = () => `bb2_ai_summary_${auth.getUser()?.id ?? 'anon'}`;
+
 async function loadAiSummary() {
   aiLoading.value = true;
   aiError.value = '';
@@ -560,7 +564,7 @@ async function loadAiSummary() {
     const result = await api.getAiSummary(now.getMonth() + 1, now.getFullYear());
     aiSummary.value = result.summary;
     aiSuggestions.value = result.suggestions;
-    sessionStorage.setItem('bb2_ai_summary', JSON.stringify(result));
+    sessionStorage.setItem(aiCacheKey(), JSON.stringify(result));
   } catch (e) {
     aiError.value = e instanceof Error ? e.message : 'Failed to generate summary';
   } finally {
@@ -618,9 +622,11 @@ async function onPullRefresh(done: () => void) {
 
 onMounted(async () => {
   await load();
-  // Reuse a summary generated earlier this session; only auto-generate once so
-  // opening the dashboard repeatedly doesn't burn AI credits.
-  const cached = sessionStorage.getItem('bb2_ai_summary');
+  // Drop any legacy un-scoped cache so it can't leak between accounts.
+  sessionStorage.removeItem('bb2_ai_summary');
+  // Reuse a summary generated earlier this session FOR THIS USER; only
+  // auto-generate once so opening the dashboard repeatedly doesn't burn AI credits.
+  const cached = sessionStorage.getItem(aiCacheKey());
   if (cached) {
     try {
       const parsed = JSON.parse(cached) as { summary: string; suggestions: string[] };

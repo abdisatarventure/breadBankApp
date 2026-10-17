@@ -7,6 +7,9 @@ interface AuthUser {
 const BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:3001/api';
 const STORAGE_TOKEN_KEY = 'bb_auth_token';
 const STORAGE_USER_KEY = 'bb_auth_user';
+// Remembered so the login screen can offer fast PIN sign-in for the last account
+// used on this device. Kept across logout on purpose (that's the whole point).
+const STORAGE_LAST_EMAIL = 'bb_last_email';
 // The shared read-only showcase account (see backend DEMO_EMAIL). Used to decide
 // whether to auto-run the guided page walkthroughs.
 const DEMO_EMAIL = 'test@gmail.com';
@@ -72,9 +75,39 @@ export const auth = {
 
     safeStorageSet(STORAGE_TOKEN_KEY, response.token);
     safeStorageSet(STORAGE_USER_KEY, JSON.stringify(response.user));
+    safeStorageSet(STORAGE_LAST_EMAIL, response.user.email);
 
     return response;
   },
+
+  // Fast sign-in with a short PIN instead of the full password.
+  loginWithPin: async (email: string, pin: string) => {
+    const normalizedEmail = email.trim();
+    if (!normalizedEmail || !pin) {
+      throw new Error('Please enter your PIN.');
+    }
+    const response = await request<{ token: string; user: AuthUser }>('/auth/login-pin', {
+      method: 'POST',
+      body: JSON.stringify({ email: normalizedEmail, pin }),
+    });
+    safeStorageSet(STORAGE_TOKEN_KEY, response.token);
+    safeStorageSet(STORAGE_USER_KEY, JSON.stringify(response.user));
+    safeStorageSet(STORAGE_LAST_EMAIL, response.user.email);
+    return response;
+  },
+
+  // The last account signed in on this device — so the login screen can offer PIN.
+  lastEmail: () => safeStorageGet(STORAGE_LAST_EMAIL),
+  forgetLastEmail: () => safeStorageRemove(STORAGE_LAST_EMAIL),
+
+  // Whether the signed-in user has a PIN set (authenticated).
+  hasPin: () => request<{ hasPin: boolean }>('/auth/pin'),
+  // Set/replace the signed-in user's PIN (4–8 digits).
+  setPin: (pin: string) =>
+    request<{ success: boolean; hasPin: boolean }>('/auth/pin', { method: 'POST', body: JSON.stringify({ pin }) }),
+  // Remove the signed-in user's PIN.
+  removePin: () =>
+    request<{ success: boolean; hasPin: boolean }>('/auth/pin', { method: 'POST', body: JSON.stringify({ pin: null }) }),
 
   // One-click demo: log into the shared showcase account, no credentials needed.
   demoLogin: async () => {

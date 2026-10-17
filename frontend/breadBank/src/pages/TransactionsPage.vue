@@ -116,9 +116,13 @@
           </span>
           <span class="bb-tx-col-acct bb-tx-acct">{{ tx.account_name }}</span>
           <span class="bb-tx-col-amt" :class="tx.type === 'credit' ? 'bb-amt-credit' : 'bb-amt-debit'">
-            <template v-if="tx.reimbursed_amount > 0">
+            <template v-if="(tx.reimbursed_amount + tx.misc_reimbursed) > 0">
               <span class="bb-tx-gross">${{ fmtAmount(tx.amount) }}</span>
-              <span class="bb-tx-net">-${{ fmtAmount(Math.max(0, tx.amount - tx.reimbursed_amount)) }}</span>
+              <!-- Net is still money OUT (red) when you spent more than you got back;
+                   only green if a reimbursement exceeded the expense (net money in). -->
+              <span class="bb-tx-net" :class="netCost(tx) < 0 ? 'bb-amt-credit' : 'bb-amt-debit'">
+                {{ netCost(tx) < 0 ? '+' : '-' }}${{ fmtAmount(Math.abs(netCost(tx))) }}
+              </span>
             </template>
             <template v-else>{{ tx.type === 'credit' ? '+' : '-' }}${{ fmtAmount(tx.amount) }}</template>
           </span>
@@ -189,6 +193,27 @@
               <span class="bb-reimb-sub">(${{ fmtAmount(editTx.amount) }} − ${{ fmtAmount(reimbSelectedTotal) }})</span>
             </div>
           </template>
+        </template>
+
+        <!-- Misc reimbursement: money paid back OUTSIDE your linked banks (cash,
+             Venmo, Zelle, a friend covering their share). There's no transaction to
+             link, so record the amount + a label here; it nets off your true spend. -->
+        <template v-if="editTx && editTx.type === 'debit'">
+          <div class="bb-edit-label">Misc reimbursement <span class="bb-edit-hint">(cash, Venmo, Zelle…)</span></div>
+          <div class="bb-misc-reimb">
+            <q-input
+              v-model.number="editMiscAmount" type="number" min="0" step="0.01"
+              dense outlined dark prefix="$" placeholder="0.00" class="bb-misc-amt"
+            />
+            <q-input
+              v-model="editMiscNote" dense outlined dark
+              placeholder="Paid back by… (e.g. Venmo — Sarah)" maxlength="200" class="bb-misc-note"
+            />
+          </div>
+          <div v-if="Number(editMiscAmount) > 0" class="bb-reimb-net">
+            Net after reimbursement: <strong>${{ fmtAmount(miscNet) }}</strong>
+            <span class="bb-reimb-sub">(${{ fmtAmount(editTx.amount) }} − ${{ fmtAmount(Number(editMiscAmount) || 0) }})</span>
+          </div>
         </template>
 
         <div class="bb-edit-actions q-mt-lg">
@@ -280,6 +305,17 @@ const reimbSelectedTotal = computed(() =>
   reimbOptions.value.filter(r => reimbSelected.value.includes(r.id)).reduce((s, r) => s + r.amount, 0),
 );
 const reimbNet = computed(() => Math.max(0, (editTx.value?.amount ?? 0) - reimbSelectedTotal.value));
+
+// Misc reimbursement (expenses only): a manual amount + label for money paid back
+// outside the linked banks (cash/Venmo/…). No transaction to link.
+const editMiscAmount = ref<number | null>(null);
+const editMiscNote   = ref('');
+const miscNet = computed(() => Math.max(0, (editTx.value?.amount ?? 0) - (Number(editMiscAmount.value) || 0)));
+
+// True net cost of an expense after ALL reimbursements (linked + misc). Positive =
+// you still spent money (shown red, money out); negative = you were paid back more
+// than the expense, so it's net money in (shown green).
+function netCost(tx: Transaction) { return tx.amount - tx.reimbursed_amount - tx.misc_reimbursed; }
 
 function hex(color: string) { return color; }
 
@@ -418,6 +454,8 @@ function openEdit(tx: Transaction) {
   editCategory.value = categories.value.find(c => c.name === tx.category)?.id ?? null;
   editNote.value     = tx.notes ?? '';
   editDate.value     = tx.date.slice(0, 10); // 'YYYY-MM-DD' for the date input
+  editMiscAmount.value = tx.misc_reimbursed > 0 ? tx.misc_reimbursed : null;
+  editMiscNote.value   = tx.misc_reimbursed_note ?? '';
   editOpen.value     = true;
 
   // For an expense, load the reimbursements it can be paired with (already-linked
@@ -440,10 +478,15 @@ async function saveEdit() {
   if (!editTx.value) return;
   saving.value = true;
   try {
-    const updates: { categoryId?: number; notes?: string; date?: string } = {};
+    const updates: { categoryId?: number; notes?: string; date?: string; miscReimbursed?: number; miscReimbursedNote?: string } = {};
     if (editCategory.value !== null) updates.categoryId = editCategory.value;
     if (editNote.value) updates.notes = editNote.value;
     if (editDate.value && editDate.value !== editTx.value.date.slice(0, 10)) updates.date = editDate.value;
+    // Persist the misc reimbursement for expenses (always sent so clearing to 0 sticks).
+    if (editTx.value.type === 'debit') {
+      updates.miscReimbursed = Number(editMiscAmount.value) || 0;
+      updates.miscReimbursedNote = editMiscNote.value.trim();
+    }
     await api.updateTransaction(editTx.value.id, updates);
     // Persist reimbursement links (expenses only). Sends the full selected set so
     // the backend reconciles adds and removals.
@@ -563,9 +606,10 @@ onMounted(async () => {
 .bb-amt-credit { color: #22C55E !important; }
 .bb-amt-debit  { color: #EF4444 !important; }
 
-/* Row: struck-through gross + green net when an expense is (partly) reimbursed */
+/* Row: struck-through gross + net when an expense is (partly) reimbursed. The net's
+   colour is set on the element (red = still money out, green = net money back). */
 .bb-tx-gross { color: var(--bb-text-dim); text-decoration: line-through; font-size: 12px; margin-right: 6px; }
-.bb-tx-net   { color: #22C55E; font-weight: 600; }
+.bb-tx-net   { font-weight: 600; }
 
 /* Reimbursement linker inside the edit dialog */
 .bb-reimb-empty { color: var(--bb-text-dim); font-size: 12px; margin-bottom: 12px; }
@@ -578,6 +622,12 @@ onMounted(async () => {
 .bb-reimb-net   { font-size: 13px; color: var(--bb-text-soft); margin-bottom: 8px; }
 .bb-reimb-net strong { color: #14B8A6; }
 .bb-reimb-sub   { color: var(--bb-text-dim); font-size: 11px; margin-left: 6px; }
+
+/* Misc (cash/Venmo/…) reimbursement input row in the edit dialog */
+.bb-edit-hint   { color: var(--bb-text-dim); font-weight: 400; font-size: 11px; }
+.bb-misc-reimb  { display: flex; gap: 8px; margin-bottom: 8px; }
+.bb-misc-amt    { width: 120px; flex-shrink: 0; }
+.bb-misc-note   { flex: 1; min-width: 0; }
 
 .bb-pagination {
   display: flex; align-items: center; justify-content: center; gap: 16px;

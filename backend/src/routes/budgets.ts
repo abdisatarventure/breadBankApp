@@ -42,12 +42,12 @@ router.get('/', async (req: AuthRequest, res: Response) => {
           JOIN categories c ON c.id = b.category_id
           LEFT JOIN (
             -- Net of refunds: a credit in a category reduces its spend.
-            SELECT category_id, SUM(CASE WHEN type = 'debit' THEN amount ELSE -amount END) AS spent
+            SELECT category_id, SUM(CASE WHEN type = 'debit' THEN amount - ISNULL(misc_reimbursed, 0) ELSE -amount END) AS spent
             FROM transactions
             WHERE user_id = @userId AND date >= @start GROUP BY category_id
           ) tm ON tm.category_id = b.category_id
           LEFT JOIN (
-            SELECT category_id, SUM(CASE WHEN type = 'debit' THEN amount ELSE -amount END) AS spent
+            SELECT category_id, SUM(CASE WHEN type = 'debit' THEN amount - ISNULL(misc_reimbursed, 0) ELSE -amount END) AS spent
             FROM transactions
             WHERE user_id = @userId AND date BETWEEN @lmStart AND @lmEnd GROUP BY category_id
           ) lm ON lm.category_id = b.category_id

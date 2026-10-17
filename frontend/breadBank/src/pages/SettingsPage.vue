@@ -151,14 +151,49 @@
       <q-banner v-if="linkError" class="bb-set-banner bb-banner-red" dense rounded>{{ linkError }}</q-banner>
 
       <div v-if="banks.length" class="bb-bank-list">
-        <div v-for="(b, i) in banks" :key="i" class="bb-bank-row">
+        <div v-for="b in banks" :key="b.id" class="bb-bank-row">
           <q-icon name="account_balance" size="16px" style="color: var(--bb-text-dim)" />
           <span class="bb-bank-name">{{ b.institution }}</span>
           <q-space />
           <span class="bb-bank-date">linked {{ fmtDate(b.created_at) }}</span>
+          <q-btn
+            flat round dense size="sm" icon="link_off" class="bb-bank-disconnect"
+            :loading="disconnectingId === b.id"
+            @click="confirmDisconnect(b)"
+          >
+            <q-tooltip>Disconnect this bank (stops Plaid billing)</q-tooltip>
+          </q-btn>
         </div>
       </div>
       <div v-else class="bb-set-note">No banks linked yet. Click Connect to link one through Plaid.</div>
+    </div>
+
+    <!-- ── Quick sign-in PIN ────────────────────────────── -->
+    <div class="bb-set-card">
+      <div class="bb-set-card-hdr">
+        <q-icon name="pin" size="18px" style="color: var(--bb-accent-light)" />
+        <span>Quick sign-in PIN</span>
+      </div>
+      <div class="bb-set-note">
+        {{ hasPinSet
+          ? 'A PIN is set — sign in fast with just your PIN instead of your full password.'
+          : 'Set a 4–8 digit PIN to sign in faster, without typing your full password every time.' }}
+      </div>
+      <q-banner v-if="pinError" class="bb-set-banner bb-banner-red" dense rounded>{{ pinError }}</q-banner>
+      <div class="bb-pin-row">
+        <q-input
+          v-model="pinInput" type="password" inputmode="numeric" maxlength="8"
+          :placeholder="hasPinSet ? 'New PIN (4–8 digits)' : 'Choose a PIN (4–8 digits)'"
+          dense outlined dark class="bb-pin-input"
+        />
+        <q-btn
+          no-caps unelevated :label="hasPinSet ? 'Update' : 'Set PIN'" :loading="pinSaving"
+          :disable="pinInput.trim().length < 4"
+          style="background:linear-gradient(135deg,var(--bb-accent),var(--bb-accent-2));color:var(--bb-on-accent);border-radius:8px"
+          @click="savePin"
+        />
+        <q-btn v-if="hasPinSet" no-caps flat label="Remove" :loading="pinSaving" style="color: var(--bb-text-dim)" @click="removePinFn" />
+      </div>
     </div>
 
     <!-- ── Security question (password reset) ───────────── -->
@@ -275,12 +310,14 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
+import { useQuasar } from 'quasar';
 import { api, type AiStatus, type PlaidLinkStatus } from 'src/services/api';
 import { auth, SECURITY_QUESTIONS } from 'src/services/auth';
 import { THEMES, applyTheme, cacheTheme } from 'src/services/theme';
 import { usePlaidLink } from 'src/composables/usePlaidLink';
 
 const router = useRouter();
+const $q = useQuasar();
 
 // ── Security question ────────────────────────────────────────
 const securityQuestions = SECURITY_QUESTIONS;
@@ -439,6 +476,66 @@ async function loadBanks() {
   }
 }
 
+// ── Quick sign-in PIN ────────────────────────────────────────
+const hasPinSet = ref(false);
+const pinInput  = ref('');
+const pinSaving = ref(false);
+const pinError  = ref('');
+
+async function loadPinStatus() {
+  try { hasPinSet.value = (await auth.hasPin()).hasPin; } catch (e) { console.error(e); }
+}
+async function savePin() {
+  const v = pinInput.value.trim();
+  if (!/^\d{4,8}$/.test(v)) { pinError.value = 'PIN must be 4 to 8 digits.'; return; }
+  pinSaving.value = true; pinError.value = '';
+  try {
+    await auth.setPin(v);
+    hasPinSet.value = true;
+    pinInput.value = '';
+    $q.notify({ type: 'positive', message: 'PIN saved — you can use it to sign in.' });
+  } catch (e) {
+    pinError.value = e instanceof Error ? e.message : 'Failed to save PIN.';
+  } finally { pinSaving.value = false; }
+}
+async function removePinFn() {
+  pinSaving.value = true; pinError.value = '';
+  try {
+    await auth.removePin();
+    hasPinSet.value = false;
+    pinInput.value = '';
+    $q.notify({ type: 'positive', message: 'PIN removed.' });
+  } catch (e) {
+    pinError.value = e instanceof Error ? e.message : 'Failed to remove PIN.';
+  } finally { pinSaving.value = false; }
+}
+
+// Disconnecting revokes the bank's Plaid token (stops its monthly Plaid billing)
+// and removes its Plaid-sourced accounts/transactions; CSV/manual history is kept.
+const disconnectingId = ref<number | null>(null);
+function confirmDisconnect(b: PlaidLinkStatus['linked'][number]) {
+  $q.dialog({
+    title: 'Disconnect bank',
+    message: `Disconnect ${b.institution}? This stops Plaid from syncing (and billing for) it, and removes its imported accounts and transactions. Anything you uploaded via CSV is kept. You can reconnect later.`,
+    cancel: true,
+    persistent: true,
+    ok: { label: 'Disconnect', color: 'negative', unelevated: true },
+  }).onOk(() => { void disconnectBank(b); });
+}
+async function disconnectBank(b: PlaidLinkStatus['linked'][number]) {
+  disconnectingId.value = b.id;
+  linkError.value = '';
+  try {
+    await api.disconnectPlaidItem(b.id);
+    await loadBanks();
+    $q.notify({ type: 'positive', message: `${b.institution} disconnected.` });
+  } catch (e) {
+    linkError.value = e instanceof Error ? e.message : 'Failed to disconnect bank';
+  } finally {
+    disconnectingId.value = null;
+  }
+}
+
 const { connecting, error: linkError, connect } = usePlaidLink(async () => {
   await Promise.all([loadBanks(), loadAi()]);
 });
@@ -486,6 +583,7 @@ async function pickTheme(id: string) {
 onMounted(() => {
   void loadAi();
   void loadBanks();
+  void loadPinStatus();
   void loadSecurity();
   void api.getSettings().then((s) => { currentTheme.value = s.theme; }).catch(() => {});
 });
@@ -545,6 +643,10 @@ onMounted(() => {
 .bb-bank-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--bb-bg); border: 1px solid var(--bb-border); border-radius: 10px; }
 .bb-bank-name { font-size: 13px; font-weight: 500; color: var(--bb-text); }
 .bb-bank-date { font-size: 11px; color: var(--bb-text-dim); }
+.bb-bank-disconnect { color: var(--bb-text-dim); }
+.bb-bank-disconnect:hover { color: #FF6B6B; }
+.bb-pin-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.bb-pin-input { flex: 1; }
 
 .bb-danger-card { border-color: rgba(239,68,68,0.35); }
 
