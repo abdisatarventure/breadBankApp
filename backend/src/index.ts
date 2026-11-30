@@ -41,9 +41,14 @@ app.use(express.json({ limit: '1mb' }));
 
 // Brute-force / credential-stuffing protection on auth, plus a generous
 // catch-all so a single client can't hammer the API.
+// NOTE: the app is served single-origin behind a Tailscale proxy, so every
+// client looks like the same IP to Express — this cap is effectively shared
+// across ALL users (logins, demo, PIN, sign-ups). Keep it high enough that a
+// new user signing up isn't blocked by everyone else's activity; brute-forcing
+// a PIN is separately throttled by a per-account lockout (see /login-pin).
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 20,
+  max: 100,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many attempts. Please try again later.' },

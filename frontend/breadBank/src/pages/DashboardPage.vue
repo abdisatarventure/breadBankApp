@@ -3,6 +3,12 @@
     <!-- Phone gesture: pull down to sync banks + reload. -->
     <q-pull-to-refresh @refresh="onPullRefresh" color="purple-4" bg-color="dark">
 
+    <!-- Dashboard view toggle -->
+    <div class="bb-dash-toggle">
+      <router-link to="/app/dashboard" class="bb-dash-tab is-active">Dashboard</router-link>
+      <router-link to="/app/dashboard-v2" class="bb-dash-tab">Dashboard V2</router-link>
+    </div>
+
     <!-- Header -->
     <div class="bb-page-header row items-center justify-between">
       <div>
@@ -276,34 +282,38 @@
           </div>
         </div>
 
-        <!-- Category tracker — pick any category to spotlight -->
+        <!-- Transactions module — switch between latest and still-unknown -->
         <div class="col-6 col-md-3">
           <div class="bb-stat">
             <div class="bb-stat-lbl bb-track-lbl">
               <span class="bb-dot" style="background:#F59E0B"></span>
               <q-select
-                v-model="trackedCategory"
-                :options="categoryNames"
-                dense options-dense dark borderless clearable
-                placeholder="Track a category…"
+                v-model="txView"
+                :options="txViewOptions"
+                dense options-dense dark borderless emit-value map-options
                 class="bb-track-select"
-                @update:model-value="onTrackChange"
+                @update:model-value="loadTxModule"
               />
             </div>
-            <template v-if="dash?.tracker">
-              <div class="bb-stat-val">{{ money(dash.tracker.month) }}</div>
-              <div class="bb-stat-row">
-                <span class="bb-stat-cmp">
-                  {{ dash.tracker.count === 1 ? '1 charge' : dash.tracker.count + ' charges' }} this month
+
+            <div v-if="txModuleLoading" class="bb-stat-row" style="margin-top:8px">
+              <span class="bb-stat-cmp">Loading…</span>
+            </div>
+            <div v-else-if="txModuleList.length === 0" class="bb-stat-row" style="margin-top:8px">
+              <span class="bb-stat-cmp">{{ txView === 'unknown' ? 'No unknown transactions — all labeled 🎉' : 'No transactions yet.' }}</span>
+            </div>
+            <router-link
+              v-else
+              :to="txView === 'unknown' ? '/app/categories' : '/app/transactions'"
+              class="bb-txm-list"
+            >
+              <div v-for="t in txModuleList" :key="t.id" class="bb-txm-row">
+                <span class="bb-txm-name">{{ t.merchant || t.description }}</span>
+                <span class="bb-txm-amt" :style="t.type === 'credit' ? 'color:#22C55E' : 'color:#EF4444'">
+                  {{ t.type === 'credit' ? '+' : '-' }}{{ money(t.amount) }}
                 </span>
               </div>
-              <div class="bb-stat-row">
-                <span class="bb-stat-cmp">{{ money(dash.tracker.ytd) }} so far this year</span>
-              </div>
-            </template>
-            <div v-else class="bb-stat-row" style="margin-top:6px">
-              <span class="bb-stat-cmp">Pick a category above to spotlight its spending.</span>
-            </div>
+            </router-link>
           </div>
         </div>
       </div>
@@ -365,7 +375,7 @@ import { useQuasar } from 'quasar';
 import VueApexCharts from 'vue3-apexcharts';
 import type { ApexOptions } from 'apexcharts';
 import { themeColor } from 'src/services/theme';
-import { api, type DashboardData, type Account } from 'src/services/api';
+import { api, type DashboardData, type Account, type Transaction } from 'src/services/api';
 import { auth } from 'src/services/auth';
 import { usePlaidLink } from 'src/composables/usePlaidLink';
 import TourGuide, { type TourStep } from 'src/components/TourGuide.vue';
@@ -581,15 +591,13 @@ async function loadAiSummary() {
 
 async function load() {
   try {
-    const [dashData, acctData, cats] = await Promise.all([
+    const [dashData, acctData] = await Promise.all([
       api.getDashboard(),
       api.getAccounts(),
-      api.getCategories(),
     ]);
     dash.value     = dashData;
     accounts.value = acctData;
-    categoryNames.value  = cats.map((c) => c.name);
-    trackedCategory.value = dashData.tracker?.category ?? null;
+    void loadTxModule();
   } catch (e) {
     loadError.value = e instanceof Error ? e.message : 'Failed to load dashboard';
     console.error(e);
@@ -598,18 +606,26 @@ async function load() {
   }
 }
 
-// Dashboard "track a category" tile: options + current selection, persisted per
-// user. Changing it saves the choice and refreshes the tile's month/YTD figures.
-const categoryNames = ref<string[]>([]);
-const trackedCategory = ref<string | null>(null);
-async function onTrackChange(val: string | null) {
+// Dashboard transactions module: show the latest 5, or the still-unknown
+// (unlabeled) ones, toggled by the tile's dropdown.
+const txViewOptions = [
+  { label: 'Recent', value: 'recent' },
+  { label: 'Unknown', value: 'unknown' },
+];
+const txView = ref<'recent' | 'unknown'>('recent');
+const txModuleList = ref<Transaction[]>([]);
+const txModuleLoading = ref(false);
+async function loadTxModule() {
+  txModuleLoading.value = true;
   try {
-    await api.setTrackedCategory(val ?? null);
-    const d = await api.getDashboard();
-    dash.value = d;
-    trackedCategory.value = d.tracker?.category ?? null;
+    txModuleList.value = txView.value === 'unknown'
+      ? (await api.getUnknownTransactions()).slice(0, 5)
+      : (await api.getTransactions({ limit: '5' })).transactions.slice(0, 5);
   } catch (e) {
     console.error(e);
+    txModuleList.value = [];
+  } finally {
+    txModuleLoading.value = false;
   }
 }
 
@@ -766,6 +782,12 @@ const categoryOpts = computed<ApexOptions>(() => ({
 .bb-track-select .q-field__native span { font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--bb-text-soft); font-weight: 600; }
 .bb-track-select .q-field__control { min-height: 24px; }
 .bb-track-select .q-field__marginal { height: 24px; }
+/* Mini transactions list inside the dashboard module tile */
+.bb-txm-list { display: block; text-decoration: none; margin-top: 8px; }
+.bb-txm-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 0; }
+.bb-txm-name { font-size: 12px; color: var(--bb-text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.bb-txm-amt { font-size: 12px; font-weight: 600; white-space: nowrap; flex-shrink: 0; }
+.bb-txm-list:hover .bb-txm-name { color: var(--bb-text); }
 
 /* ── Per-card debt + utilization inside the Total Debt tile ──── */
 .bb-debt-util { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }

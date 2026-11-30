@@ -72,6 +72,17 @@
           class="bb-input q-mb-md"
         />
 
+        <div class="bb-field-label">Quick-login PIN <span style="color: var(--bb-text-dim); font-weight: 400">(optional)</span></div>
+        <q-input
+          v-model="pin"
+          type="password"
+          inputmode="numeric"
+          maxlength="8"
+          placeholder="4–8 digits — sign in fast without your password"
+          outlined dense dark
+          class="bb-input q-mb-md"
+        />
+
         <div class="bb-consent q-mb-md">
           <q-checkbox v-model="consent" dense dark size="sm" color="deep-purple-4" />
           <span>
@@ -112,6 +123,7 @@ const password = ref('');
 const securityQuestion = ref<string | null>(null);
 const securityAnswer = ref('');
 const securityQuestions = SECURITY_QUESTIONS;
+const pin = ref('');
 const showPwd = ref(false);
 const consent = ref(false);
 const loading = ref(false);
@@ -150,6 +162,11 @@ async function handleRegister() {
     return;
   }
 
+  if (pin.value.trim() && !/^\d{4,8}$/.test(pin.value.trim())) {
+    errorMessage.value = 'PIN must be 4 to 8 digits (or leave it blank).';
+    return;
+  }
+
   loading.value = true;
 
   try {
@@ -160,6 +177,7 @@ async function handleRegister() {
       securityQuestion.value,
       securityAnswer.value,
       consent.value,
+      pin.value,
     );
     await auth.login(email.value, password.value);
     await router.push('/app/dashboard');

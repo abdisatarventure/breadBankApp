@@ -2,11 +2,17 @@
   <q-page class="bb-dash2 q-pa-lg">
     <q-pull-to-refresh @refresh="onPullRefresh" color="purple-4" bg-color="dark">
 
+    <!-- Dashboard view toggle -->
+    <div class="bb-dash-toggle">
+      <router-link to="/app/dashboard" class="bb-dash-tab">Dashboard</router-link>
+      <router-link to="/app/dashboard-v2" class="bb-dash-tab is-active">Dashboard V2</router-link>
+    </div>
+
     <!-- Header -->
     <div class="bb-page-header row items-center justify-between">
       <div>
         <div class="bb-page-title">{{ greeting }}{{ firstName ? `, ${firstName}` : '' }}</div>
-        <div class="bb-page-sub">{{ currentMonth }} · <router-link to="/app/dashboard" class="bb2-switch">classic view</router-link></div>
+        <div class="bb-page-sub">{{ currentMonth }}</div>
       </div>
       <div class="row items-center q-gutter-sm">
         <q-btn

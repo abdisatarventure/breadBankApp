@@ -124,6 +124,7 @@ export const auth = {
     securityQuestion?: string,
     securityAnswer?: string,
     consentAccepted?: boolean,
+    pin?: string,
   ) => {
     const normalizedEmail = email.trim();
     const normalizedPassword = password.trim();
@@ -144,6 +145,7 @@ export const auth = {
         securityQuestion: securityQuestion?.trim() || null,
         securityAnswer: securityAnswer?.trim() || null,
         consentAccepted: true,
+        pin: pin?.trim() || null,
       }),
     });
 

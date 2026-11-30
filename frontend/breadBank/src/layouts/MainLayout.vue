@@ -192,7 +192,6 @@ function onNavClick() {
 
 const generalNav: NavItem[] = [
   { icon: 'dashboard', label: 'Dashboard', path: '/app/dashboard' },
-  { icon: 'dashboard_customize', label: 'Dashboard V2', path: '/app/dashboard-v2' },
   { icon: 'receipt_long', label: 'Transactions', path: '/app/transactions' },
   { icon: 'upload_file', label: 'Upload', path: '/app/upload' },
   { icon: 'savings', label: 'Budgets', path: '/app/budgets' },

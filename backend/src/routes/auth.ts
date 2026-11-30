@@ -52,11 +52,19 @@ function normalizeAnswer(answer: string): string {
 
 router.post('/register', async (req, res) => {
   try {
-    const { email, password, name, securityQuestion, securityAnswer, consentAccepted } = req.body as {
+    const { email, password, name, securityQuestion, securityAnswer, consentAccepted, pin } = req.body as {
       email?: string; password?: string; name?: string;
-      securityQuestion?: string; securityAnswer?: string; consentAccepted?: boolean;
+      securityQuestion?: string; securityAnswer?: string; consentAccepted?: boolean; pin?: string;
     };
     const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+
+    // Optional quick-login PIN chosen at sign-up (4–8 digits). Can also be set
+    // later in Settings; left empty here just means "no PIN yet".
+    const cleanPin = typeof pin === 'string' ? pin.trim() : '';
+    if (cleanPin && !PIN_REGEX.test(cleanPin)) {
+      res.status(400).json({ error: 'PIN must be 4 to 8 digits.' });
+      return;
+    }
 
     if (!normalizedEmail || !password) {
       res.status(400).json({ error: 'Email and password are required.' });
@@ -94,6 +102,7 @@ router.post('/register', async (req, res) => {
 
     const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
     const answerHash   = answer ? await bcrypt.hash(normalizeAnswer(answer), BCRYPT_COST) : null;
+    const pinHash      = cleanPin ? await bcrypt.hash(cleanPin, BCRYPT_COST) : null;
     // The live users.name column is NOT NULL; when no display name is given,
     // fall back to the email's local part rather than failing the insert.
     const displayName = (typeof name === 'string' && name.trim()) || normalizedEmail.split('@')[0] || 'User';
@@ -104,10 +113,11 @@ router.post('/register', async (req, res) => {
       .input('question', sql.NVarChar(300), question || null)
       .input('answerHash', sql.NVarChar(200), answerHash)
       .input('consentVersion', sql.NVarChar(20), CONSENT_VERSION)
+      .input('pinHash', sql.NVarChar(200), pinHash)
       .query(`
-        INSERT INTO users (email, password, name, security_question, security_answer, consent_at, consent_version)
+        INSERT INTO users (email, password, name, security_question, security_answer, consent_at, consent_version, pin_hash)
         OUTPUT INSERTED.id, INSERTED.email, INSERTED.name
-        VALUES (@email, @passwordHash, @name, @question, @answerHash, SYSUTCDATETIME(), @consentVersion)
+        VALUES (@email, @passwordHash, @name, @question, @answerHash, SYSUTCDATETIME(), @consentVersion, @pinHash)
       `);
 
     const user = result.recordset[0];

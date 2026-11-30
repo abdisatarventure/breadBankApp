@@ -413,7 +413,7 @@ async function upsertAccounts(userId: number, accessToken: string, institution: 
 
 // Pull new/changed transactions for one bank and write them into our tables.
 // Uses Plaid's cursor-based /transactions/sync so each run only fetches deltas.
-async function syncItem(userId: number, accessToken: string, itemId: string): Promise<number> {
+export async function syncItem(userId: number, accessToken: string, itemId: string): Promise<number> {
   const pool = getPool();
 
   // Resume from the last cursor we stored for this item.
@@ -562,8 +562,10 @@ async function syncItem(userId: number, accessToken: string, itemId: string): Pr
 
     // If this posted row replaced an edited pending row, re-point any paybacks
     // that were LINKED to the old (now-deleted) pending row onto the new row, so
-    // the reimbursement stays whole.
-    const newId = (ins.recordset[0] as { id: number } | undefined)?.id;
+    // the reimbursement stays whole. NOTE: when the dedup/CSV guard skips the
+    // insert, the statement returns no result set (recordset is undefined) — use
+    // optional chaining so a skipped row doesn't crash the whole sync.
+    const newId = (ins.recordset?.[0] as { id: number } | undefined)?.id;
     if (pre && newId) {
       await pool.request()
         .input('userId', sql.Int, userId)

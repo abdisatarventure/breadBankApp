@@ -152,6 +152,24 @@ body.body--dark {
 
 .q-page { background-color: var(--bb-bg); }
 
+// ── Dashboard ↔ Dashboard V2 segmented toggle ───────────────
+// The active view gets an accent-tinted box, mirroring the sidebar's active item.
+.bb-dash-toggle {
+  display: inline-flex; gap: 4px; padding: 4px; margin-bottom: 18px;
+  background: var(--bb-surface); border: 1px solid var(--bb-border); border-radius: 10px;
+}
+.bb-dash-tab {
+  padding: 6px 14px; border-radius: 8px; font-size: 13px; font-weight: 600;
+  color: var(--bb-text-dim); text-decoration: none; border: 1px solid transparent;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.bb-dash-tab:hover { color: var(--bb-text-soft); background: rgba(var(--bb-accent-rgb), 0.1); }
+.bb-dash-tab.is-active {
+  background: rgba(var(--bb-accent-rgb), 0.18);
+  color: var(--bb-text);
+  border-color: rgba(var(--bb-accent-rgb), 0.45);
+}
+
 // ── Phones ──────────────────────────────────────────────────
 // Page styles are unscoped and load after this file, so the mobile overrides
 // use !important to win at equal specificity.
